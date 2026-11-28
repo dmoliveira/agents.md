@@ -4,6 +4,7 @@ Use this page as the fast entrypoint for repo documentation.
 
 ## Core workflow
 - `../AGENTS.md`: source-of-truth operating contract for the adaptive execution loop
+- `agent-tool-adapters.md`: shared discovery locations and host-native adapter boundaries
 - `codememory-workflow.md`: required Codememory execution, plan capture, and handoff flow
 - `codememory-conventions.md`: repo-specific Codememory scope, labels, and capture rules
 - `github-cli.md`: automation-safe GitHub CLI patterns

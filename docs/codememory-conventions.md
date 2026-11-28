@@ -14,6 +14,14 @@ The repo should use a small set of memorable rules instead of many one-off habit
 - keep worktree and branch variation inside the same repo scope unless a future repo-specific reason requires a split
 - prefer a repo-local `.codememory/config.yaml` with `defaults.scope_key: dmoliveira/agents.md` so `oc current` and related commands do not silently fall back to `local`
 
+## Local database
+
+- In the shared `~/Codes/Projects` workspace, this repo uses the SQLite database in the sibling `codememory` checkout at `../codememory/.codememory/codememory.sqlite3`.
+- The YAML path is `../../codememory/.codememory/codememory.sqlite3` because Codememory rebases paths in `.codememory/config.yaml` from the config directory.
+- This keeps repo scopes in one local work graph and avoids accidentally falling back to PostgreSQL when no database backend is specified.
+- For a standalone clone, point `database.path` at a local `.codememory/codememory.sqlite3` and run `oc db migrate`, or configure a reachable PostgreSQL DSN. Do not commit credentials or machine-specific absolute paths.
+- The SQLite database itself is local, ignored state; it is not copied into the repository.
+
 ## Tracker split
 
 - Codememory: internal execution state, handoffs, resumable context, durable learnings

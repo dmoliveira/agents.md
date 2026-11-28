@@ -49,9 +49,9 @@ Classify the request before the first mutation. Start in the narrowest lane that
 
 ## Validation and routing
 
-- Start with the smallest validation bundle in `docs/validation-policy.md`; docs/config/skills normally need only `git diff --check`. Use the iterative-testing module for live-state or `tmux` checks when static evidence is insufficient.
+- Start with the smallest validation bundle in `docs/validation-policy.md`; docs/config/skills normally need only `git diff --check`. Use `.agents/skills/iterative-testing/SKILL.md` for live-state or `tmux` checks when static evidence is insufficient.
 - Validation and review are AI-owned evidence loops, not human approval gates. Define, run, repair, and evaluate the named checks internally; do not pause a run for routine user validation or authorization.
-- Default concise mode is `lite`; precedence is explicit user request > runtime/plugin mode > repo default. Follow `docs/concise-communication-workflow.md` and `skills/concise-mode/SKILL.md`; relax compression for destructive warnings, material ambiguity, or unsafe multi-step instructions.
+- Default concise mode is `lite`; precedence is explicit user request > runtime/plugin mode > repo default. Follow `docs/concise-communication-workflow.md` and `.agents/skills/concise-mode/SKILL.md`; relax compression for destructive warnings, material ambiguity, or unsafe multi-step instructions.
 - For design/image work, use the repo design workflow and the active host's documented adapter. OpenCode-specific `/ox-design` and `/image` commands are optional; inspect preference/location when the host exposes them. For a portable public API CLI, use the `codex-image` protocol in `docs/codex-image-cli.md`—it requires `OPENAI_API_KEY`, not a ChatGPT/Codex subscription credential. Browser-only auth/admin/final-visual blockers follow `docs/agent-browser.md`.
 - Use the configured implementation workflow for small work and an orchestrated plan for multi-file/sequenced work. When OpenCode agents named `build` and `orchestrator` are available, they are the preferred native roles. Delegate through `docs/orchestration-advanced.md`; workers default to read-only, concurrency is capped at two, and unchanged reviewer/verifier passes are not repeated. Use `docs/validation-policy.md` for review budgets.
 

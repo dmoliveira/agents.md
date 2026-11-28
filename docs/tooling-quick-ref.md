@@ -36,7 +36,7 @@ uv run ruff check .
 uv run pytest -q
 ```
 
-For live-state behavior, use the iterative-testing module and `tmux` when static checks are insufficient.
+For live-state behavior, use `.agents/skills/iterative-testing/SKILL.md` and `tmux` when static checks are insufficient.
 
 ## Search and delivery
 

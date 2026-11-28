@@ -5,7 +5,7 @@ description: >
   while keeping technical accuracy. Supports off, lite, full, and ultra intensity levels.
 ---
 
-Use this module when the user or runtime explicitly wants lower-token answers without losing technical substance. If the runtime exposes `/gateway concise status` or equivalent mode status, treat that as the canonical signal. Otherwise use the precedence and repo default defined in `AGENTS.md` and `docs/concise-communication-workflow.md`.
+Use this shared Agent Skill when the user or runtime explicitly wants lower-token answers without losing technical substance. If the runtime exposes `/gateway concise status` or equivalent mode status, treat that as the canonical signal. Otherwise use the precedence and repo default defined in `AGENTS.md` and `docs/concise-communication-workflow.md`.
 
 ## Persistence
 

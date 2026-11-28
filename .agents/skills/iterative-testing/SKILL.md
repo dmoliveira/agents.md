@@ -5,7 +5,7 @@ description: >
   Use when confidence depends on current session state, a running process, or one stronger sandbox pass.
 ---
 
-Use this repo-local module when static inspection plus ordinary lint/unit checks are not enough to trust the actual behavior. It is most relevant when the repo iterative-testing mode is `auto` or `on`.
+Use this shared Agent Skill when static inspection plus ordinary lint/unit checks are not enough to trust the actual behavior. Follow the configured mode: `off` disables default use unless the user explicitly asks for it, `auto` applies to stateful or iterative work when the relevant tooling is available, and `on` applies to applicable tasks.
 
 ## Trigger
 

@@ -84,6 +84,6 @@ To disable this module with minimal churn:
 
 1. remove or change the iterative-testing mode section in `AGENTS.md`
 2. remove the short references in `docs/validation-policy.md`, `docs/index.md`, and `docs/tooling-quick-ref.md`
-3. keep this file and `skills/iterative-testing/SKILL.md` as archival docs or delete them together
+3. keep this file and `.agents/skills/iterative-testing/SKILL.md` as archival docs or delete them together
 
 This separation is intentional so the iterative-testing policy can evolve without rewriting the rest of the repo workflow.

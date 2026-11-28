@@ -2,6 +2,13 @@
 
 Use native repo tooling (`git`, `gh`, `oc`, built-in agent tools); keep one scoped task active. Repo-root `AGENTS.md` is canonical; runtime mirrors SHOULD symlink to it rather than copy it.
 
+## Shared tool contract
+
+- This file defines the repository's shared operating contract across agent hosts. Keep host-specific commands, discovery rules, and plugin APIs in their native adapter or in `docs/agent-tool-adapters.md`; adapters may supplement this contract but MUST NOT weaken its authority or safety boundaries.
+- Put reusable, host-neutral skills in `.agents/skills/<name>/SKILL.md` using the Agent Skills format. Keep runtime-only skills and plugins in their native directories; do not fork shared skill bodies.
+- Do not assume optional commands, slash commands, plugins, MCP servers, or browser capabilities exist. Check the active runtime and use its documented native equivalent; if none is available, follow the underlying workflow rather than silently skipping it.
+- Preserve repository-specific `AGENTS.md` instructions as additive policy. In particular, do not replace or edit `my_opencode/AGENTS.md` through its tracked symlink.
+
 ## Authority and operating rules
 
 - `MUST` is mandatory unless the user explicitly overrides it; `SHOULD` is the default; `MAY` is optional. Precedence: `AGENTS.md` > user request > general defaults. A *pending task* is uncompleted or unvalidated scope; a *blocker* prevents safe progress.
@@ -45,8 +52,8 @@ Classify the request before the first mutation. Start in the narrowest lane that
 - Start with the smallest validation bundle in `docs/validation-policy.md`; docs/config/skills normally need only `git diff --check`. Use the iterative-testing module for live-state or `tmux` checks when static evidence is insufficient.
 - Validation and review are AI-owned evidence loops, not human approval gates. Define, run, repair, and evaluate the named checks internally; do not pause a run for routine user validation or authorization.
 - Default concise mode is `lite`; precedence is explicit user request > runtime/plugin mode > repo default. Follow `docs/concise-communication-workflow.md` and `skills/concise-mode/SKILL.md`; relax compression for destructive warnings, material ambiguity, or unsafe multi-step instructions.
-- For design/image work, use the repo design workflow, `/ox-design`, then `/image access --json`; inspect preference/location when relevant. For a portable public API CLI, use the `codex-image` protocol in `docs/codex-image-cli.md`—it requires `OPENAI_API_KEY`, not a ChatGPT/Codex subscription credential. Browser-only auth/admin/final-visual blockers follow `docs/agent-browser.md`.
-- Use `build` for small work and `orchestrator` for multi-file/sequenced work. Delegate through `docs/orchestration-advanced.md`; workers default to read-only, concurrency is capped at two, and unchanged reviewer/verifier passes are not repeated. Use `docs/validation-policy.md` for review budgets.
+- For design/image work, use the repo design workflow and the active host's documented adapter. OpenCode-specific `/ox-design` and `/image` commands are optional; inspect preference/location when the host exposes them. For a portable public API CLI, use the `codex-image` protocol in `docs/codex-image-cli.md`—it requires `OPENAI_API_KEY`, not a ChatGPT/Codex subscription credential. Browser-only auth/admin/final-visual blockers follow `docs/agent-browser.md`.
+- Use the configured implementation workflow for small work and an orchestrated plan for multi-file/sequenced work. When OpenCode agents named `build` and `orchestrator` are available, they are the preferred native roles. Delegate through `docs/orchestration-advanced.md`; workers default to read-only, concurrency is capped at two, and unchanged reviewer/verifier passes are not repeated. Use `docs/validation-policy.md` for review budgets.
 
 ## Project conventions
 
@@ -61,5 +68,5 @@ Classify the request before the first mutation. Start in the narrowest lane that
 
 ## References
 
-- `docs/index.md`, `docs/tooling-quick-ref.md`, `docs/codememory-workflow.md`, `docs/codememory-conventions.md`, `docs/github-cli.md`
+- `docs/index.md`, `docs/tooling-quick-ref.md`, `docs/agent-tool-adapters.md`, `docs/codememory-workflow.md`, `docs/codememory-conventions.md`, `docs/github-cli.md`
 - `docs/validation-policy.md`, `docs/iterative-testing-workflow.md`, `docs/orchestration-advanced.md`

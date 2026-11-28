@@ -22,10 +22,10 @@ Use this page as the fast entrypoint for repo documentation.
 ## Planning
 - `plan/README.md`: status folders for long-form plans and historical planning artifacts
 
-## Optional modules
-- `../skills/README.md`: repo-local reusable instruction modules (not runtime-loaded skills by default)
-- `../skills/iterative-testing/SKILL.md`: polished compact guidance for iterative/live-state testing decisions
-- `../skills/concise-mode/SKILL.md`: concise/terse communication guidance for low-token high-signal responses
+## Shared Agent Skills
+- `shared-skills.md`: portable skill layout, module inventory, and conformance commands
+- `../.agents/skills/iterative-testing/SKILL.md`: portable live-state and sandbox validation skill
+- `../.agents/skills/concise-mode/SKILL.md`: portable concise communication skill
 
 ## Wiki and publishing
 - `site/index.html`: generated GitHub Pages landing page with latest release notes

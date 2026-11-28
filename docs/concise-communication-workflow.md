@@ -92,7 +92,7 @@ To disable this module with minimal churn:
 
 1. remove or change the concise communication section in `AGENTS.md`
 2. remove the short references in `docs/index.md` and `docs/tooling-quick-ref.md`
-3. remove the concise module inventory entry from `skills/README.md`
-4. keep this file and `skills/concise-mode/SKILL.md` as archival docs or delete them together
+3. remove the concise module inventory entry from `docs/shared-skills.md`
+4. keep this file and `.agents/skills/concise-mode/SKILL.md` as archival docs or delete them together
 
 This separation is intentional so runtime plugins can consume the concise-mode contract without hardwiring it into all sessions.

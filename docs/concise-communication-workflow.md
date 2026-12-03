@@ -6,7 +6,7 @@ Use this module when the user, runtime, or repo default wants lower-token, highe
 
 - `off`: normal repo communication style.
 - `lite`: remove filler and hedging, but keep normal sentence structure.
-- `full`: prefer short direct fragments, drop filler words and most articles, keep technical terms exact.
+- `full`: use the shortest clear sentences or fragments; remove optional words, not meaning.
 - `ultra`: maximize compression while preserving correctness; use only when readability remains safe.
 
 The runtime MAY expose independent submodes such as `review`, `commit`, or `compress`. Treat them as concise-output variants, not as replacements for correctness or validation. Missing or unknown runtime mode means: fall back to the repo default from `AGENTS.md` unless the user explicitly requested a mode.
@@ -17,7 +17,7 @@ Use this split when a runtime exposes concise controls:
 
 | Category | Examples | Persistence | Notes |
 |---|---|---|---|
-| Repo default | `off`, `lite`, `full`, `ultra` | repo-scoped | Default for future sessions in that repo when the runtime supports it. This repo currently defaults to `lite` in `AGENTS.md`. |
+| Repo default | `off`, `lite`, `full`, `ultra` | repo-scoped | Default for future sessions in that repo when the runtime supports it. This repo defaults to `full` in `AGENTS.md`. |
 | Active session mode | `lite`, `full`, `ultra`, `review`, `commit` | session-scoped | Applies to the current runtime session only unless changed again. |
 | One-shot alias | `compress` | one-shot | Runs a related low-token or cleanup action without becoming the active communication mode. |
 
@@ -35,11 +35,12 @@ If a runtime exposes concise-mode controls, treat its effective-mode status outp
 
 ## Core rules
 
-- Preserve technical substance; remove fluff.
+- Lead with the outcome. Remove filler, repeated context, and optional words.
+- Preserve negation, conditions, sequence, scope, uncertainty, and material risk. Never delete stop words mechanically.
 - Keep code blocks, commands, identifiers, filenames, flags, and exact errors unchanged.
 - Prefer concrete nouns and verbs over polite filler.
 - Short fragments are acceptable when the meaning stays obvious.
-- If a short answer becomes ambiguous, expand enough to keep the meaning safe.
+- Do not impose hard word limits; expand when clarity or safety requires it.
 
 ## Safe compression targets
 
@@ -78,6 +79,17 @@ Normal:
 Concise (`lite`):
 
 > Checks passed. Branch ready for PR.
+
+Concise (`full`):
+
+> Checks passed. Ready for PR.
+
+Keep essential conditions: “Do not merge until checks pass” must not become “Merge; checks pass.”
+
+## Measure results
+
+- Compare the same status, review, and blocker prompts in `lite` and `full`; use the host's output-token metrics and review readability.
+- Instructions guide models; they do not guarantee compliance, lower token usage, or lower latency. Do not claim savings without measurements.
 
 ## Boundaries
 

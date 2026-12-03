@@ -150,6 +150,19 @@ Typical commands:
 - task canceled: `oc cancel <task_id> --why "<reason>"`
 - session end: `oc end-session <session_id> --outcome done|failed|canceled`
 
+## Concise next tasks
+
+At delivery closeout, handoff, or when asked for next work:
+
+1. Use fresh `oc next --scope <repo-scope> --limit 5` output. If context is unclear, use `oc current --scope <repo-scope>`; for more detail, use `oc queue --scope <repo-scope> --limit 10`. Reuse recent results only if state has not changed.
+2. Show at most three tasks relevant to the current request or epic. Include each task ID and a short recorded title or action. Preserve queue priority among matches.
+3. Recommend only tasks marked ready. `top_task` can have `ready: false` when blocked or claimed; check readiness and reasons rather than trusting rank. If asked about a blocked task, label its blocker instead of presenting it as ready.
+4. If no relevant ready task appears, omit the list unless asked; then say “No matching ready tasks in the checked queue.” Do not infer the entire queue is empty from a limited preview. If Codememory is unavailable, say so instead of inventing tasks and follow the fallback above.
+
+Example: `Next (oc): task_123 — validate the migration.`
+
+Continue authorized in-scope work autonomously; a suggestion does not authorize unrelated work or create an approval pause.
+
 ## Recovery and AI handoff
 
 When taking over from another AI or after context compression:

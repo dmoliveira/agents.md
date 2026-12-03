@@ -170,6 +170,25 @@ class RepositoryContractTests(unittest.TestCase):
         )
         self.assertIn("explicit `off` remains authoritative", skill)
 
+    def test_concise_default_preserves_meaning(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        workflow = (ROOT / "docs/concise-communication-workflow.md").read_text(
+            encoding="utf-8"
+        )
+        skill = (ROOT / ".agents/skills/concise-mode/SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Concise mode defaults to `full`", instructions)
+        self.assertIn("defaults to `full` in `AGENTS.md`", workflow)
+        self.assertIn("Preserve negation", skill)
+        self.assertIn("never drop words mechanically", skill)
+
+    def test_next_tasks_require_verified_readiness(self) -> None:
+        workflow = (ROOT / "docs/codememory-workflow.md").read_text(encoding="utf-8")
+        self.assertIn("Recommend only tasks marked ready", workflow)
+        self.assertIn("`top_task` can have `ready: false`", workflow)
+        self.assertIn("If Codememory is unavailable", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

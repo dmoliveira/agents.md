@@ -42,7 +42,7 @@ Classify before the first mutation. Start in the narrowest lane and explicitly t
 
 - Start with the smallest checks in `docs/validation-policy.md`; docs/config/skills normally need `git diff --check`. Validation and review are AI-owned evidence loops, not approval gates.
 - Iterative testing defaults to `auto`; an explicit user request overrides the repo mode. Use `.agents/skills/iterative-testing/SKILL.md` for applicable live-state or sandbox checks; `off` disables default use and `on` applies it to applicable work.
-- Concise mode defaults to `lite`; precedence: user request > runtime/plugin mode > repo default. Follow `docs/concise-communication-workflow.md` and `.agents/skills/concise-mode/SKILL.md`; preserve clarity for destructive warnings, material ambiguity, and unsafe multi-step instructions.
+- Concise mode defaults to `full`; precedence: user request > runtime/plugin mode > repo default. In concise mode, responses MUST remove filler and optional words without losing meaning; use short sentences or clear fragments as the mode permits. Preserve negation, conditions, uncertainty, risks, and exact commands/errors. Expand for warnings, ambiguity, or ordered steps. See `docs/concise-communication-workflow.md` and `.agents/skills/concise-mode/SKILL.md`.
 - For design/image work, follow `docs/design-image-decision-guide.md` and the active host adapter. Optional OpenCode commands require capability checks; the portable `codex-image` protocol in `docs/codex-image-cli.md` requires `OPENAI_API_KEY`, not subscription credentials. For browser-only blockers, see `docs/agent-browser.md`.
 - Use the configured implementation workflow for small work and an orchestrated plan for multi-file/sequenced work. If available and permitted, OpenCode `build` and `orchestrator` are preferred roles. For delegation, see `docs/orchestration-advanced.md`: workers default to read-only, concurrency is capped at two, and unchanged reviewer/verifier passes are not repeated.
 
@@ -55,4 +55,5 @@ Classify before the first mutation. Start in the narrowest lane and explicitly t
 
 - Continue while the next safe action is clear; do not hand routine choices back to the user. Emit `<CONTINUE-LOOP>` only when the runtime needs another turn or work is intentionally paused; include the next action and any real blocker.
 - On completion, report the outcome and validation evidence. A pending task has uncompleted or unvalidated scope.
+- At delivery closeout, handoff, or when asked for next tasks, show up to three relevant, ready `oc` tasks with IDs and short titles/actions; omit the list if none match unless asked. Never treat blocked or claimed tasks as ready. See `docs/codememory-workflow.md`.
 - Find additional workflows in `docs/index.md` and commands in `docs/tooling-quick-ref.md`.

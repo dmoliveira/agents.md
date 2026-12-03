@@ -5,7 +5,7 @@ description: >
   while keeping technical accuracy. Supports off, lite, full, and ultra intensity levels.
 ---
 
-Use this shared Agent Skill when the user or runtime explicitly wants lower-token answers without losing technical substance. If the runtime exposes `/gateway concise status` or equivalent mode status, treat that as the canonical signal. Otherwise use the precedence and repo default defined in `AGENTS.md` and `docs/concise-communication-workflow.md`.
+Use this skill when the repo default applies or the user/runtime requests lower-token answers without losing substance. If the runtime exposes `/gateway concise status` or equivalent mode status, treat that as the canonical signal. Otherwise use the precedence and repo default in `AGENTS.md` and `docs/concise-communication-workflow.md`.
 
 ## Persistence
 
@@ -14,9 +14,11 @@ Active when the user or runtime enables it, or when the repo default applies. Pr
 ## Rules
 
 - Remove filler, pleasantries, and weak hedging first.
+- Lead with the result; use short sentences or clear fragments. Remove optional words only when the meaning remains clear.
+- Preserve negation, conditions, sequence, scope, uncertainty, and material risks; never drop words mechanically.
 - Keep technical terms, file paths, identifiers, commands, and exact errors unchanged.
 - `lite`: concise but sentence-based.
-- `full`: terse fragments OK when meaning stays obvious.
+- `full`: shortest clear wording; fragments OK when meaning stays obvious.
 - `ultra`: strongest compression; use only when readability remains safe.
 - Code blocks unchanged.
 

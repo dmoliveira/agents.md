@@ -30,7 +30,7 @@ Before meaningful work begins:
 
 1. Read `AGENTS.md`.
 2. For implementation or delivery, check remote and GitHub state. For read-only discovery, skip remote mutation and inspect only the local state needed for the request.
-3. For implementation or delivery, check Codememory state for the repo:
+3. For implementation or delivery, check Codememory state for the repo. If `oc` is unfamiliar, confirm `oc --help` identifies Codememory; if it is missing or belongs to another tool, use `codememory` when available. The examples below use `oc`:
    - `oc current`
    - `oc next --scope <repo-scope> --limit 5`
    - `oc queue --scope <repo-scope> --limit 10`
@@ -41,21 +41,23 @@ Before meaningful work begins:
 
 If `oc current` or `oc resume` shows a valid active session bound to the current worktree, continue that flow instead of opening a parallel duplicate.
 
-### Transient Codememory outage
+### Codememory unavailable
 
-When an `oc` command fails because the configured backend is unavailable or unhealthy:
+When the Codememory CLI is missing or its configured backend is unavailable or unhealthy:
 
-1. Run one bounded `oc config --doctor` diagnosis and preserve the exact command and error.
-2. Do not repeatedly retry, reset a database, rewrite configuration, switch backends, or delete state automatically.
+1. If the CLI can run, perform one bounded `oc config --doctor` diagnosis; otherwise record the failed command or tool-discovery result. Preserve the exact error.
+2. Do not repeatedly retry, install tools, reset a database, rewrite configuration, switch backends, or delete state automatically.
 3. Read-only discovery may continue and report its evidence.
 4. For **small/medium-depth, low/medium-risk** implementation, continue the bounded local slice in its dedicated worktree, run its validation, and optionally create the focused local commit. Mark the run `tracking-incomplete`; do not push, open/update a PR, merge, delete state, or claim durable Codememory state.
 5. For **large-depth or high-risk** work, stop with `BLOCKER:`, `EVIDENCE:`, and `NEXT:` before new mutations.
 
-If the outage appears after implementation has already started, only a **small/medium-depth, low/medium-risk** slice may finish its existing bounded work and validation; do not broaden scope or start a new slice. Large-depth or high-risk work freezes before further mutation and reports `BLOCKER:`, `EVIDENCE:`, and `NEXT:`. A focused local commit is allowed after eligible work validates, but no push, PR, merge, cleanup, or other remote mutation is allowed until tracking is restored.
+Do not substitute `br` or Agent Mail, even if legacy instructions mention them.
 
-Before any later push, PR, or merge, restore the backend and reconcile the task, session, changed files, local commit, and outcome in Codememory. Delivery remains subject to repository/platform-required checks and protections.
+If unavailability appears after implementation has already started, only a **small/medium-depth, low/medium-risk** slice may finish its existing bounded work and validation; do not broaden scope or start a new slice. Large-depth or high-risk work freezes before further mutation and reports `BLOCKER:`, `EVIDENCE:`, and `NEXT:`. A focused local commit is allowed after eligible work validates, but no push, PR, merge, cleanup, or other remote mutation is allowed until tracking is restored.
 
-This transient-outage path is distinct from the intentional temporary disable path below.
+Before any later push, PR, or merge, restore Codememory and reconcile the task, session, changed files, local commit, and outcome. Delivery remains subject to repository/platform-required checks and protections.
+
+This fallback is distinct from the intentional temporary disable path below.
 
 ## Required intake flow
 

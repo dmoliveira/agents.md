@@ -6,7 +6,7 @@ Use this page for command discovery. Policy lives in `AGENTS.md`; detailed proce
 
 ```bash
 make help
-git fetch --all --prune
+git fetch origin
 gh pr status
 oc current
 oc next --scope <repo-scope> --limit 5
@@ -23,7 +23,7 @@ oc queue --scope <repo-scope> --limit 10
 ```bash
 git diff --check
 make wiki-sync-check  # only for mirror-controlled docs
-make preflight        # authenticated remote-readiness check
+make preflight        # wiki/Pages publication or preflight changes; regenerates docs/site/index.html
 ```
 
 Use `make help` for the complete, repository-confirmed target list. Do not assume targets from another repository exist here.

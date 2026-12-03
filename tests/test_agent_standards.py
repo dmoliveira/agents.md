@@ -150,6 +150,20 @@ class RepositoryContractTests(unittest.TestCase):
         for mode in ("`off` disables", "`auto` applies", "`on` applies"):
             self.assertIn(mode, skill)
 
+    def test_iterative_testing_defaults_to_auto(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Iterative testing defaults to `auto`", instructions)
+
+    def test_missing_codememory_blocks_remote_delivery(self) -> None:
+        workflow = (ROOT / "docs/codememory-workflow.md").read_text(encoding="utf-8")
+        self.assertIn("When the Codememory CLI is missing", workflow)
+        self.assertIn("do not push, open/update a PR, merge, delete state", workflow)
+        self.assertIn("**large-depth or high-risk** work", workflow)
+
+    def test_legacy_tracking_tools_are_excluded(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Never use `br` or Agent Mail", instructions)
+
     def test_concise_mode_explicit_off_remains_authoritative(self) -> None:
         skill = (ROOT / ".agents/skills/concise-mode/SKILL.md").read_text(
             encoding="utf-8"

@@ -13,16 +13,16 @@ Use this page to keep the shared repository contract portable without pretending
 | Host | Shared instructions | Shared skills | Native extensions |
 | --- | --- | --- | --- |
 | OpenCode | Root/nested `AGENTS.md` | `.agents/skills/` and `.opencode/skills/` | Project config, agents, commands, tools, plugins, and MCP |
-| Cursor | Root/nested `AGENTS.md` | `.agents/skills/` (also `.cursor/skills/`) | `.cursor/rules/*.mdc`, plugins, commands, agents, hooks, and MCP |
+| Cursor | Root/nested `AGENTS.md` | Agents Window: `.agents/skills/` and `.cursor/skills/`; Grok Terminal UI: `.grok/skills/` or configured paths | Rules, plugins, commands, agents, hooks, and MCP vary by surface |
 | Google Antigravity | `AGENTS.md`/`GEMINI.md` and `.agents/rules/*.md` | `.agents/skills/` | `.agents/rules/`, agents, plugins, hooks, manifests, and MCP |
 
-Discovery is additive and differs in precedence, scoping, and refresh behavior. Consult the current host documentation before relying on a nested rule, symlink, manifest, or native extension. Antigravity scans workspace customizations only to its repository boundary and has a one-level default scan for skills and rules; Cursor and OpenCode have their own scope/precedence rules.
+Discovery is additive and differs in precedence, scoping, and refresh behavior. Consult the current host documentation before relying on a nested rule, symlink, manifest, or native extension. Antigravity scans workspace customizations only to its repository boundary and has a one-level default scan for skills and rules. The Grok Terminal UI does not discover project `.agents/skills/` by default; configure an extra skill path when needed.
 
 Official references:
 
 - [Agent Skills specification](https://agentskills.io/specification)
 - [OpenCode instructions](https://opencode.ai/docs/instructions/) and [skills](https://opencode.ai/docs/skills/)
-- [Cursor rules](https://cursor.com/docs/rules) and [skills](https://cursor.com/docs/skills)
+- [Cursor/Grok Agents Window rules](https://docs.grok.com/build/agents-window/rules) and [skills](https://docs.grok.com/build/agents-window/skills); [Grok Terminal UI skills](https://docs.grok.com/build/features/skills-plugins-marketplaces)
 - [Antigravity rules](https://antigravity.google/docs/rules/) and [customization discovery](https://antigravity.google/docs/customization-discovery/)
 
 ## Adapter boundaries

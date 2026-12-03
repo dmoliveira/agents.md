@@ -18,7 +18,7 @@ Codememory is the internal execution tracker and handoff memory.
 - use one active Codememory session per active worktree path
 - use one active Codememory task per focused execution slice
 - use GitHub Issues/PRs for delivery visibility; do not use them as the only AI handoff medium
-- prefer a repo-local `.codememory/config.yaml` that sets `defaults.scope_key` to the repo slug; until that exists, pass `--scope <repo-scope>` explicitly on Codememory reads and writes
+- this repo's `.codememory/config.yaml` sets `defaults.scope_key` to the repo slug; pass `--scope <repo-scope>` when the active configuration does not
 
 ## Execution lanes
 

@@ -15,9 +15,11 @@ This project documents a practical `AGENTS.md` contract for teams running AI age
 - Support this work: [docs/support-the-project.md](https://github.com/dmoliveira/agents.md/blob/main/docs/support-the-project.md)
 
 Key behavior:
-- Use dedicated worktrees per task.
+- Use dedicated worktrees for implementation/delivery; read-only reviews need none.
+- Track implementation and handoffs with Codememory (`oc`).
 - Check remote state before coding and again before merge.
 - Keep commits small and focused.
+- Use concise output and show relevant ready `oc` tasks at delivery closeout or handoff.
 - Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the cycle is intentionally paused; otherwise continue while the next safe action is clear.
 ```
 

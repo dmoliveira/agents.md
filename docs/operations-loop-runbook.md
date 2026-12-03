@@ -8,14 +8,14 @@ For the full docs map, start with `docs/index.md`.
 
 This runbook extends the canonical adaptive loop from `AGENTS.md` for long-running delivery work.
 
-1. Resume/alignment: start from `main`, sync, fetch/check remote branch and PR state, and check Codememory with `oc current`, `oc next`, `oc queue`, or `oc resume --scope <repo-scope> --task <task_id>`.
+1. Resume/alignment: fetch/check upstream and PR state, and check Codememory with `oc current`, `oc next`, `oc queue`, or `oc resume --scope <repo-scope> --task <task_id>`. Preserve existing work while syncing.
 2. Open or resume one dedicated worktree branch and bind the active Codememory task/session to it.
 3. Classify the slice (`small` / `medium` / `large`) and do only the research needed for safe progress.
 4. Record the active plan slice plus validation definition before coding. Add dependencies/sequence when the work is `medium` or `large`.
 5. Implement one scoped slice with fast local iteration and continue while the next safe action is clear.
 6. Run the required validation gate, update Codememory with the latest validated outcome, and create one focused commit for the validated slice.
-7. For the default implementation/fix/improvement flow, open/update the PR, watch checks, do one final overlap check against latest `main`, merge, and clean up the worktree. An explicit local-only/no-push/no-PR boundary stops after the validated local commit.
-8. Sync local `main`, close/update the issue or task, then continue to the next slice.
+7. For the default implementation/fix/improvement flow, open/update the PR, watch checks, do one final overlap check against latest `main`, merge, and clean up the worktree. An explicit local-only/no-push/no-PR boundary stops after the validated local commit and Codememory closeout.
+8. After delivery, sync local `main`, close/update the task and any existing issue, then continue within the authorized scope.
 
 ## Fast preflight
 

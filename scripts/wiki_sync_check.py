@@ -3,9 +3,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
+REQUIRED_BEHAVIOR = [
+    "- Use dedicated worktrees for implementation/delivery; read-only reviews need none.",
+    "- Track implementation and handoffs with Codememory (`oc`).",
+    "- Check remote state before coding and again before merge.",
+    "- Keep commits small and focused.",
+    "- Use concise output and show relevant ready `oc` tasks at delivery closeout or handoff.",
+    "- Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the cycle is intentionally paused; otherwise continue while the next safe action is clear.",
+]
 
 REQUIRED_SNIPPET = [
     "- Start here: [README](https://github.com/dmoliveira/agents.md)",
@@ -14,10 +22,7 @@ REQUIRED_SNIPPET = [
     "- Tooling quick reference: [docs/tooling-quick-ref.md](https://github.com/dmoliveira/agents.md/blob/main/docs/tooling-quick-ref.md)",
     "- Advanced orchestration: [docs/orchestration-advanced.md](https://github.com/dmoliveira/agents.md/blob/main/docs/orchestration-advanced.md)",
     "- Support this work: [docs/support-the-project.md](https://github.com/dmoliveira/agents.md/blob/main/docs/support-the-project.md)",
-    "- Use dedicated worktrees per task.",
-    "- Check remote state before coding and again before merge.",
-    "- Keep commits small and focused.",
-    "- Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the cycle is intentionally paused; otherwise continue while the next safe action is clear.",
+    *REQUIRED_BEHAVIOR,
 ]
 
 REQUIRED_MIRROR = [
@@ -27,10 +32,7 @@ REQUIRED_MIRROR = [
     "- Tooling quick reference: [docs/tooling-quick-ref.md](tooling-quick-ref.md)",
     "- Advanced orchestration: [docs/orchestration-advanced.md](orchestration-advanced.md)",
     "- Support this work: [docs/support-the-project.md](support-the-project.md)",
-    "- Use dedicated worktrees per task.",
-    "- Check remote state before coding and again before merge.",
-    "- Keep commits small and focused.",
-    "- Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the cycle is intentionally paused; otherwise continue while the next safe action is clear.",
+    *REQUIRED_BEHAVIOR,
 ]
 
 LEGACY_CONTINUATION = (

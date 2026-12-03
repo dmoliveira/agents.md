@@ -24,19 +24,23 @@ Rank commands by impact and dynamic-context risk:
 
 ## Fast audit command
 
-Run from the repo you want to validate:
+This harness runs a session digest and can write runtime state. Do not use it in the read-only lane. Use an authorized, isolated audit context; when `OPENCODE_SESSION_ID` is set, the default otherwise reuses that session.
+
+Run from the repo you want to validate, with a dedicated audit session ID:
 
 ```bash
-python3 scripts/slash_command_audit.py --json
+python3 scripts/slash_command_audit.py --session-id "slash_audit_<task>" --json
 ```
 
-The harness seeds its own audit session id when `OPENCODE_SESSION_ID` is not already set, so it remains runnable as a standalone repo check.
+Without `--session-id`, the harness uses `OPENCODE_SESSION_ID` if set, or creates an audit ID otherwise.
 
 Or use the Make target:
 
 ```bash
 make slash-audit
 ```
+
+The Make target uses that same default session-ID behavior.
 
 The audit script checks:
 

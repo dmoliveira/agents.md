@@ -15,6 +15,14 @@ Use this guide when GitHub Wiki git remote provisioning is blocked and you still
 - Link stakeholders to the mirror file from PR descriptions and release notes.
 - Keep updates small and validated via `make wiki-sync-check`.
 
+## Alternative path B: GitHub Pages docs
+
+- Publish updates through repository docs and GitHub Pages.
+- Route readers to:
+  - `docs/wiki-home-mirror.md`
+  - `docs/wiki-bootstrap-runbook.md`
+  - `docs/operations-loop-runbook.md`
+
 ## Alternative path C: Dedicated fallback repository mirror
 
 - Fallback repo: `https://github.com/dmoliveira/agents-md-wiki-fallback`
@@ -23,14 +31,6 @@ Use this guide when GitHub Wiki git remote provisioning is blocked and you still
 - Trigger workflow: `make wiki-fallback-dispatch` (requires `FALLBACK_REPO_TOKEN` secret in `dmoliveira/agents.md`)
 
 This route provides a publishable remote even when `<repo>.wiki.git` is still unavailable.
-
-## Alternative path B: GitHub Pages docs
-
-- Publish updates through repository docs and GitHub Pages.
-- Route readers to:
-  - `docs/wiki-home-mirror.md`
-  - `docs/wiki-bootstrap-runbook.md`
-  - `docs/operations-loop-runbook.md`
 
 ## Operator checklist
 

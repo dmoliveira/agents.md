@@ -5,7 +5,7 @@ Use this when shell automation reaches a real browser-owned boundary.
 ## Install and setup
 - Keep installation guidance minimal here; browser tooling changes faster than the core agent workflow.
 - If your environment already exposes a browser-capable agent or tool, use that first.
-- If not, follow the upstream tool's install instructions directly, then come back to this guide for decision rules and workflow shape.
+- If not, use an authorized native alternative or follow the host's safe installation guidance when installation is within scope.
 - For `agent-browser`, start from the upstream project: `https://github.com/vercel-labs/agent-browser`.
 
 ## Good fit
@@ -34,16 +34,17 @@ Use this when shell automation reaches a real browser-owned boundary.
 ## Shopify re-auth example
 - Shell flow hits a missing-scope or expired-session boundary.
 - Open the Shopify admin re-auth/install prompt.
-- Accept the requested scopes or complete the install.
+- Stop for browser-owned authorization; let the user approve scopes or complete the install when required.
 - Return to shell validation and confirm the app can continue the intended API flow.
 
 ## GitHub or SaaS OAuth example
 - CLI or local app redirects to an OAuth consent screen.
-- Approve the exact requested access in the browser.
+- Stop for browser-owned authorization; let the user approve the requested access.
 - Return to the shell or app callback flow and confirm the authenticated operation now succeeds.
 
 ## Guardrails
 - Keep the browser session scoped to the blocker you are clearing.
+- Do not collect secrets or grant access without authorization.
 - Do not turn browser work into the primary operating environment.
 - Prefer reproducible notes over screenshots unless visuals are the point.
 - Do not use browser work as the default path for asset generation, icon drafting, wireframe ideation, or palette exploration; use the design/image workflow for that.

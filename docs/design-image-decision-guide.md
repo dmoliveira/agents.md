@@ -25,46 +25,7 @@ Use this guide when a task touches UX visuals, design artifacts, or image genera
 
 ## Use the public `codex-image` CLI for portable API generation
 
-Use [`codex-image`](https://github.com/dmoliveira/codex-image-cli) when an agent needs a documented, shell-only GPT Image 2 generation path that works outside a particular OpenCode runtime.
-
-This is an **API-key-only** path:
-
-- require `OPENAI_API_KEY` in the child-process environment
-- do **not** reuse a ChatGPT/Codex subscription login, browser session, cookie, or access token
-- treat a present key as local configuration only—not proof of billing, organization verification, model access, or entitlement
-- never put the key in flags, prompts, URLs, JSON, files, or logs
-
-Discover the installed contract and validate before any billable request:
-
-```bash
-codex-image ai-help --json
-codex-image doctor --json
-
-mkdir -p artifacts/design
-codex-image generate \
-  --prompt "<prompt>" \
-  --output-dir artifacts/design \
-  --prefix <safe-stem> \
-  --n 1 \
-  --dry-run \
-  --json
-```
-
-Only after the dry run is correct, make one real request:
-
-```bash
-OPENAI_API_KEY="${OPENAI_API_KEY:?set in the environment}" \
-codex-image generate \
-  --prompt "<prompt>" \
-  --output-dir artifacts/design \
-  --prefix <safe-stem> \
-  --n 1 \
-  --json
-```
-
-`--output-dir` must already exist and have no symlinked path components. Use `--name` only for a single image; use `--prefix` for deterministic batches. Parse `outputs`, `retained_artifacts`, and `possibly_modified_paths` from JSON before cleanup. Never automatically retry exit codes `5`, `6`, or `7`: a generation may have been billed even without a usable image.
-
-See [the dedicated agent protocol](codex-image-cli.md) for JSON/exit-code handling and the distinction from `my_opencode`'s experimental local providers.
+For portable shell-only generation, follow [the `codex-image` protocol](codex-image-cli.md). This repo requires `--provider api` and `OPENAI_API_KEY`; the binary's default may use a subscription provider. The protocol covers dry-run verification, cost, output safety, and retry boundaries.
 
 ## Artifact posture
 
@@ -92,9 +53,4 @@ Interpretation:
 - `/image preference show --json` tells you which provider will actually be used when the prompt does not pass `--provider`.
 - `/image location show --json` tells you where generated artifacts will land by default.
 
-Current local convention in `my_opencode` may prefer:
-
-- provider: `codex-experimental`
-- output location: `cwd-artifacts`
-
-Agents should treat those as repo-local preferences, not universal defaults for every runtime.
+Treat provider and output preferences as repo-local, not universal defaults.

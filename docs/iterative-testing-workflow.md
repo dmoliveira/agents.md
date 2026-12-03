@@ -11,7 +11,7 @@ Use this optional module for software/products where confidence depends on curre
 Mode precedence:
 
 1. explicit user request
-2. repo mode in `AGENTS.md`
+2. repo mode in `AGENTS.md` (`auto` by default)
 3. default behavior
 
 ## When to use this workflow
@@ -82,7 +82,7 @@ Summarize this evidence in the final validation note or PR description. When the
 
 To disable this module with minimal churn:
 
-1. remove or change the iterative-testing mode section in `AGENTS.md`
+1. remove or change the iterative-testing mode setting in `AGENTS.md`
 2. remove the short references in `docs/validation-policy.md`, `docs/index.md`, and `docs/tooling-quick-ref.md`
 3. keep this file and `.agents/skills/iterative-testing/SKILL.md` as archival docs or delete them together
 

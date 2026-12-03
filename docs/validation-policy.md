@@ -51,12 +51,14 @@ git diff --check
 
 ## Conditional repository readiness
 
-Run these only when the slice affects the wiki mirror or remote delivery:
+Run these only when the slice affects the relevant publishing surface:
 
 ```bash
 make wiki-sync-check  # mirror-controlled docs
-make preflight        # authenticated GitHub/workflow/wiki readiness
+make preflight        # wiki/Pages publication or preflight changes
 ```
+
+Normal PR delivery still requires authentication, PR status and required checks, and the final remote check above; it does not require unrelated wiki readiness. `make preflight` regenerates `docs/site/index.html`, so inspect its diff.
 
 ## Typical Python validation
 ```bash

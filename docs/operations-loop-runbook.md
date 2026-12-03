@@ -25,15 +25,13 @@ For the lightweight local gate, run:
 git diff --check
 ```
 
-When the cycle includes remote delivery or wiki publication, also run:
+For wiki/Pages publication or changes to preflight, also run:
 
 ```bash
 make preflight
 ```
 
-This validates authentication, workflow availability, wiki readiness, and fallback wiki mirror presence.
-
-It also runs wiki consistency checks to ensure snippet and mirror content stay aligned.
+This checks authentication, workflows, wiki readiness, and mirror consistency. It also regenerates `docs/site/index.html`; inspect its diff. Ordinary PR delivery uses GitHub and PR checks without unrelated wiki preflight.
 
 For the full Codememory startup and closeout flow, see `docs/codememory-workflow.md`. For validation-definition and gate policy, see `docs/validation-policy.md`.
 

@@ -24,6 +24,11 @@ jobs:
       - name: Validate Python helpers
         run: python -m py_compile scripts/*.py
 
+      - name: Validate agent standards
+        run: |
+          python scripts/check_agent_standards.py
+          python -m unittest discover -s tests -p 'test_agent_standards.py'
+
       - name: Validate wiki mirror
         run: python scripts/wiki_sync_check.py
 

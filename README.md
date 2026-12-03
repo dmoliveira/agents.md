@@ -58,7 +58,7 @@ For full command detail, use:
 - `docs/validation-policy.md`
 - `docs/orchestration-advanced.md`
 - `make help` for operator shortcuts
-- `make preflight` when remote/wiki readiness is needed
+- `make preflight` for wiki/Pages publication or preflight changes; it regenerates `docs/site/index.html`
 
 ## What is in this repo 📚
 

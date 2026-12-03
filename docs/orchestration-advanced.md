@@ -2,7 +2,7 @@
 
 Use this guide when work is multi-module, high-risk, dependency-heavy, or running under process pressure.
 
-Primary operating contract is in `AGENTS.md` (adaptive default loop + `wt flow` extension); use this page only when advanced controls are needed. For base GitHub CLI and validation defaults, see `docs/github-cli.md` and `docs/validation-policy.md`.
+The operating contract and default `wt flow` are in `AGENTS.md`. Use this page for advanced controls; see `docs/github-cli.md` and `docs/validation-policy.md` for delivery and validation.
 
 ## Task packets
 - Use one AI run per implementation/delivery task. Read-only discovery may inspect local state without a branch, task, session, or remote mutation.
@@ -28,11 +28,14 @@ Primary operating contract is in `AGENTS.md` (adaptive default loop + `wt flow` 
 - Keep the graph compact: objective, child slices, dependencies, checks, and next slice. Skip formal DAGs for tiny work.
 
 ## Optional runner commands
-```bash
-# Preferred (OpenCode)
-opencode run --agent build --dir ../<branch> "<task-packet>"
 
-# Also valid (Codex / Claude Code)
+Use only when the host permits delegation and the selected agent/CLI is available. Run from the assigned worktree.
+
+```bash
+cd "/path/to/assigned-worktree"
+
+# Examples for different hosts
+opencode run --agent build "<task-packet>"
 codex "<task-packet>"
 claude "<task-packet>"
 ```

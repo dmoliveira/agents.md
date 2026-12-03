@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from html import escape
 from pathlib import Path
-import re
-
 
 REPO = "dmoliveira/agents.md"
 SPONSORS_URL = "https://github.com/sponsors/dmoliveira"
@@ -124,20 +123,18 @@ def render_docs_sections(sections: list[tuple[str, list[tuple[str, str]]]]) -> s
 def build_html(
     version: str,
     changelog_date: str,
-    release_sections: dict[str, list[str]],
+    changelog_sections: dict[str, list[str]],
     docs_sections: list[tuple[str, list[tuple[str, str]]]],
 ) -> str:
     release_url = f"https://github.com/{REPO}/releases/tag/v{version}"
     repo_url = f"https://github.com/{REPO}"
     pages_url = f"https://{REPO.split('/')[0]}.github.io/{REPO.split('/')[1]}/"
-    release_html = render_release_lists(release_sections)
+    changelog_html = render_release_lists(changelog_sections)
     docs_html = render_docs_sections(docs_sections)
-    quick_steps = "".join(
-        [
-            "<li><strong>Read</strong><span>Start with AGENTS.md and the docs hub.</span></li>",
-            "<li><strong>Branch</strong><span>Create a dedicated worktree for one scoped task.</span></li>",
-            "<li><strong>Ship</strong><span>Iterate fast, validate at the pre-PR gate, then commit once.</span></li>",
-        ]
+    quick_steps = (
+        "<li><strong>Read</strong><span>Start with AGENTS.md and the docs hub.</span></li>"
+        "<li><strong>Branch</strong><span>For implementation or delivery, use a dedicated worktree.</span></li>"
+        "<li><strong>Ship</strong><span>Iterate fast, validate at the pre-PR gate, then commit once.</span></li>"
     )
 
     return f"""<!doctype html>
@@ -320,11 +317,11 @@ def build_html(
           <p>
             A production-minded playbook for worktree-based execution, key-gate validation,
             focused commits, and clean handoffs. This landing page is generated from the repo's
-            docs index, changelog, and release metadata so it stays current with the latest notes.
+            docs index, changelog, and version so it stays current with the latest notes.
           </p>
           <div class="hero-meta">
-            <span class="meta-chip">Release v{escape(version)}</span>
-            <span class="meta-chip">Updated from {escape(changelog_date)}</span>
+            <span class="meta-chip">Tagged release v{escape(version)}</span>
+            <span class="meta-chip">Changelog: {escape(changelog_date)}</span>
             <span class="meta-chip">Native tools only</span>
           </div>
           <div class="cta-row">
@@ -343,14 +340,14 @@ def build_html(
             <span class="stat-value"><a href="{release_url}">v{escape(version)}</a></span>
           </div>
           <div class="stat">
-            <span class="stat-label">Release notes date</span>
+            <span class="stat-label">Changelog update</span>
             <span class="stat-value">{escape(changelog_date)}</span>
           </div>
           <div class="stat">
             <span class="stat-label">Delivery style</span>
             <span class="stat-value">Worktrees + key-gate validation</span>
           </div>
-          <p class="mini-note">Pages, docs, and release notes stay aligned through `make site-build` during preflight and deploy.</p>
+          <p class="mini-note">The page is regenerated from the docs index and changelog during preflight and deploy.</p>
         </aside>
       </section>
 
@@ -373,13 +370,12 @@ def build_html(
 
       <section class="grid">
         <article class="panel">
-          <h2>Latest release notes</h2>
+          <h2>Latest changes</h2>
           <p>
-            Generated from `CHANGELOG.md` and linked to the latest tagged release so readers can
-            see what changed without hunting through commits.
+            Generated from `CHANGELOG.md`; entries may include changes not yet in a tagged release.
           </p>
-          <div class="release-grid">{release_html}</div>
-          <p><a href="{release_url}">Open the full release notes on GitHub</a></p>
+          <div class="release-grid">{changelog_html}</div>
+          <p><a href="{repo_url}/blob/main/CHANGELOG.md">Open the full changelog on GitHub</a></p>
         </article>
         <aside class="panel">
           <h2>Docs map</h2>
@@ -415,11 +411,11 @@ def build_html(
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     version = parse_version(read_text(repo_root / "Makefile"))
-    changelog_date, release_sections = parse_latest_changelog(
+    changelog_date, changelog_sections = parse_latest_changelog(
         read_text(repo_root / "CHANGELOG.md")
     )
     docs_sections = parse_docs_index(read_text(repo_root / "docs" / "index.md"))
-    html = build_html(version, changelog_date, release_sections, docs_sections)
+    html = build_html(version, changelog_date, changelog_sections, docs_sections)
     output = repo_root / "docs" / "site" / "index.html"
     output.write_text(html, encoding="utf-8")
     print(f"site-build: wrote {output.relative_to(repo_root)}")

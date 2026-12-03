@@ -1,5 +1,7 @@
 # Cross-Tool Agent Standards
 
+**Status:** done. Codememory `epic_134` and tasks `task_6315`, `task_6316`, and `task_6317` are complete.
+
 ## Objective
 
 Make the repository's shared agent contract and reusable workflows discoverable by OpenCode, Cursor, and Google Antigravity, while preserving repo-specific instructions and native integrations. Keep policy and skills canonical in `agents_md`; do not copy shared policy into sibling repositories.

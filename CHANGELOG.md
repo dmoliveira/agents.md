@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## 2026-12-03 (Unreleased)
+
+### Changed
+- Consolidated the shared agent contract and aligned onboarding, wiki guidance, and completed plan status.
+- Made `full` concise communication the default and added context-aware, ready-only Codememory next-task summaries.
+- Clarified that the portable image protocol must explicitly select the API provider.
+
+### Added
+- Portable shared skills and conformance checks for cross-tool agent guidance.
+- CI checks for agent standards and generated documentation consistency.
+
 ## 2026-03-10
 
 ### Changed

@@ -1,6 +1,6 @@
 # Shared Agent Skills
 
-Portable skills live in `.agents/skills/<name>/SKILL.md` and use the Agent Skills format. OpenCode, Cursor, and Antigravity discover this project-level location; see `agent-tool-adapters.md` for host-specific rules and precedence.
+Portable skills live in `.agents/skills/<name>/SKILL.md` and use the Agent Skills format. OpenCode, the Cursor Agents Window, and Antigravity discover this project-level location. The Grok Terminal UI needs an extra skill path; see `agent-tool-adapters.md` for host-specific discovery and precedence.
 
 Rules:
 

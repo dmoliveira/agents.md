@@ -17,11 +17,14 @@ oc queue --scope <repo-scope> --limit 10
 - Implementation/delivery follows `docs/codememory-workflow.md` and uses a dedicated worktree.
 - Resume a known slice with `oc resume --scope <repo-scope> --task <task_id>`.
 - Create/close tracked work with `oc add task ...`, `oc add session ... --worktree . --task <task_id>`, `oc done ...`, and `oc end-session ...`.
+- At closeout or handoff, report up to three context-relevant ready tasks; check `ready` rather than assuming `oc next`'s top task is available.
 
 ## Local validation
 
 ```bash
 git diff --check
+python3 scripts/check_agent_standards.py
+python3 -m unittest discover -s tests -p 'test_*.py'
 make wiki-sync-check  # only for mirror-controlled docs
 make preflight        # wiki/Pages publication or preflight changes; regenerates docs/site/index.html
 ```

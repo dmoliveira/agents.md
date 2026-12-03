@@ -10,12 +10,12 @@ Use this page as the fast entrypoint for repo documentation.
 - `github-cli.md`: automation-safe GitHub CLI patterns
 - `validation-policy.md`: validation-definition gate, key-gate validation, and review budget
 - `iterative-testing-workflow.md`: optional live-state and sandbox testing module
-- `concise-communication-workflow.md`: optional concise/terse communication module
+- `concise-communication-workflow.md`: concise defaults, overrides, and measurement
 - `tooling-quick-ref.md`: quick commands and curated external references
 - `runtime-slash-command-audit.md`: repeatable slash-command audit flow for runtime-backed command validation
 - `agent-browser.md`: browser-only bridge guidance for OAuth, installs, and final visual checks
 - `design-image-decision-guide.md`: when to use design/image generation versus browser validation
-- `codex-image-cli.md`: safe, non-interactive public GPT Image 2 CLI protocol for agents
+- `codex-image-cli.md`: safe, non-interactive Image API CLI protocol for agents
 - `orchestration-advanced.md`: advanced sequencing, DAG, and pressure-mode orchestration controls
 - `operations-loop-runbook.md`: long-running execution loop checklist with continuation discipline
 
@@ -28,7 +28,7 @@ Use this page as the fast entrypoint for repo documentation.
 - `../.agents/skills/concise-mode/SKILL.md`: portable concise communication skill
 
 ## Wiki and publishing
-- `site/index.html`: generated GitHub Pages landing page with latest release notes
+- `site/index.html`: generated GitHub Pages landing page with recent changes and a release link
 - `release-notes-template.md`: lightweight template for concise, friendly release notes and PR rollups
 - `wiki-home-snippet.md`: copy/paste block for the GitHub Wiki home page
 - `wiki-bootstrap-runbook.md`: first-time wiki provisioning steps

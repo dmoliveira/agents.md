@@ -23,7 +23,7 @@ gh api repos/<owner>/<repo>/pulls \
   -f title='docs: title' \
   -f head='<branch>' \
   -f base='main' \
-  -f body='## Summary\n- ...\n\n## Validation\n- test: ...\n- lint: ...'
+  -f body=$'## Summary\n- ...\n\n## Validation\n- test: ...\n- lint: ...'
 ```
 
 ## Common write operations
@@ -32,7 +32,7 @@ gh issue comment <id> --body "status update"
 gh issue close <id>
 
 gh api repos/<owner>/<repo>/issues/<id>/comments -f body='status update'
-gh api repos/<owner>/<repo>/issues/<id>/labels -f labels='docs,ready'
+gh api repos/<owner>/<repo>/issues/<id>/labels -F 'labels[]=docs' -F 'labels[]=ready'
 ```
 
 ## Notes

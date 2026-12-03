@@ -12,7 +12,7 @@ The repo should use a small set of memorable rules instead of many one-off habit
 - default repo `scope_key`: the GitHub repo slug
 - recommended value for this repo: `dmoliveira/agents.md`
 - keep worktree and branch variation inside the same repo scope unless a future repo-specific reason requires a split
-- prefer a repo-local `.codememory/config.yaml` with `defaults.scope_key: dmoliveira/agents.md` so `oc current` and related commands do not silently fall back to `local`
+- `.codememory/config.yaml` sets `defaults.scope_key: dmoliveira/agents.md` so commands do not silently fall back to `local`
 
 ## Local database
 

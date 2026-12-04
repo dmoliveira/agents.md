@@ -154,6 +154,21 @@ class RepositoryContractTests(unittest.TestCase):
         instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("Iterative testing defaults to `auto`", instructions)
 
+    def test_lane_selection_uses_full_request(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Classify the full request before the first mutation", instructions)
+        self.assertIn("Use the highest lane it already needs", instructions)
+        self.assertIn("review-only requests", instructions)
+        self.assertIn("review-plus-ship request", instructions)
+        self.assertNotIn("Start in the narrowest lane", instructions)
+
+    def test_merge_requires_green_checks_and_blocker_free_review(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "merge when required checks pass and the latest review has no blocker",
+            instructions,
+        )
+
     def test_missing_codememory_blocks_remote_delivery(self) -> None:
         workflow = (ROOT / "docs/codememory-workflow.md").read_text(encoding="utf-8")
         self.assertIn("When the Codememory CLI is missing", workflow)

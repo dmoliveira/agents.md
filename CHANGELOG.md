@@ -5,6 +5,7 @@ All notable changes to this project are documented in this file.
 ## 2026-12-04 (Unreleased)
 
 ### Changed
+- Refined and tightened `AGENTS.md` wording and lane-entry symmetry while preserving all rules and test contracts.
 - Classified mixed review-plus-ship requests as Delivery and made merge wait for green checks plus a blocker-free review.
 - Moved reporting timestamps into the response contract and defined blockers as conditions that prevent safe progress.
 

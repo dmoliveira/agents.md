@@ -37,7 +37,7 @@ This playbook focuses on practical controls for multi-agent execution:
 
 ## Start in 5 minutes ⏱️
 
-1. Read `AGENTS.md` and classify the request. Read-only reviews need only relevant context and can skip the remaining steps.
+1. Read `AGENTS.md` and classify the full request. Review-only work needs only relevant context and can skip the remaining steps.
 2. For implementation or delivery, check upstream and GitHub for overlap.
 3. Check Codememory with `oc current`, `oc next`, and `oc queue`; resume a known task with `oc resume`.
 4. When Codememory is available, create or attach the scoped task and worktree-bound session; otherwise use its documented fallback. Use a GitHub issue when relevant; not every request needs one.
@@ -75,8 +75,8 @@ For automated fallback sync in CI, configure `FALLBACK_REPO_TOKEN` and run `make
 ## Workflow highlights (adaptive loop + wt flow e2e) 🔁
 
 - Default execution loop: resume, classify, research, plan (review medium/large work), define validation, execute, review/fix, commit the validated slice, update Codememory, then continue or close.
-- Clear implementation, fix, and improvement requests run this complete delivery loop by default. Use `local-only`, `no-push`, or `no-PR` when the work must stop after local validation and commit.
-- Asking an agent to do work "end-to-end"/"e2e" is equivalent to the default: run the loop inside `wt flow`, then continue through PR, risk-based review/fix/improve, merge, worktree cleanup, and local `main` sync unless the request explicitly narrows the stop point.
+- Classify the full request and use the highest lane it already needs. Review-only work stays read-only. A review-plus-ship request, or a clear implementation/fix/improvement request, runs the complete delivery loop by default. Use `local-only`, `no-push`, or `no-PR` when the work must stop after local validation and commit.
+- Asking an agent to do work "end-to-end"/"e2e" is equivalent to the default: run the loop inside `wt flow`, then continue through PR, risk-based review/fix/improve, merge when required checks pass and the latest review has no blocker, worktree cleanup, and local `main` sync unless the request explicitly narrows the stop point.
 - Concise communication defaults to `full`; explicit user and runtime modes can override it. At closeout or handoff, show relevant ready `oc` tasks when available.
 - create a dedicated worktree and branch for each implementation slice,
 - recover or create task/session state in Codememory before coding,
@@ -85,7 +85,7 @@ For automated fallback sync in CI, configure `FALLBACK_REPO_TOKEN` and run `make
 - iterate quickly, then commit once per validated slice,
 - run review/fix/improve passes according to risk,
 - do one final upstream/overlap check before merge to avoid stale or conflicting changes,
-- open PR, validate checks, merge,
+- open PR, validate checks, merge when required checks pass and the latest review has no blocker,
 - for delivery, clean up the worktree, sync `main`, and close or update any related issue.
 
 Initial checks for implementation or delivery:

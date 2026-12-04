@@ -13,9 +13,9 @@ The operating contract and default `wt flow` are in `AGENTS.md`. Use this page f
 ## Worker and coordinator flow
 - Read-only worker: inspect the assigned scope and return evidence.
 - Implementation worker: use the assigned worktree, run the validation policy, and stop after a focused local commit; use this local boundary only when the request is explicitly `local-only`, `no-push`, or `no-PR`.
-- Delivery worker: for the default implementation flow or an explicit `e2e` entry signal, reconcile tracking, run PR checks, open/update the PR, and continue through merge when repository/platform protections are satisfied.
-- The coordinator advances automatically when acceptance and checks pass. The default implementation request is already the Delivery entry signal unless it explicitly selects a local-only boundary.
-- For default Delivery/e2e flows: check PR status/checks and overlaps, recheck `origin/main`, merge only with repository/platform protections satisfied, then clean up and sync.
+- Delivery worker: for the default implementation flow, a review-plus-ship request, or an explicit `e2e` entry signal, reconcile tracking, run PR checks, open/update the PR, and continue through merge when repository/platform protections are satisfied.
+- The coordinator advances automatically when acceptance and checks pass. The default implementation or review-plus-ship request is already the Delivery entry signal unless it explicitly selects a local-only boundary.
+- For default Delivery/e2e flows: check PR status/checks and overlaps, recheck `origin/main`, merge only when required checks pass, the latest review has no blocker, and repository/platform protections are satisfied, then clean up and sync.
 - Follow `docs/codememory-workflow.md` for tracking/recovery and `docs/validation-policy.md` for checks/review budgets.
 
 ## Efficient orchestration

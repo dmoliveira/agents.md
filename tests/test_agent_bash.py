@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from scripts.agent_bash import run_bash
+
+
+class AgentBashTests(unittest.TestCase):
+    def test_completed_command_returns_combined_output_and_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            result = run_bash(
+                "printf out; printf err >&2; exit 7",
+                timeout_seconds=2,
+                log_dir=Path(temporary),
+            )
+
+        self.assertFalse(result.backgrounded)
+        self.assertEqual(result.return_code, 7)
+        self.assertEqual(result.output, "outerr")
+        self.assertIsNone(result.log_file)
+
+    def test_timeout_detaches_and_keeps_writing_to_log(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            result = run_bash(
+                "sleep 0.1; printf complete",
+                timeout_seconds=0.01,
+                log_dir=Path(temporary),
+            )
+
+            self.assertTrue(result.backgrounded)
+            self.assertIsNotNone(result.process_id)
+            self.assertTrue(result.log_file.is_file())
+
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if result.log_file.read_text(encoding="utf-8") == "complete":
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual(result.log_file.read_text(encoding="utf-8"), "complete")
+            os.waitpid(result.process_id, 0)
+
+    def test_async_mode_detaches_immediately(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            result = run_bash(
+                "sleep 0.1; printf async",
+                async_mode=True,
+                log_dir=Path(temporary),
+            )
+            self.assertTrue(result.backgrounded)
+            self.assertIsNotNone(result.process_id)
+            self.assertEqual(result.output, "")
+
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if result.log_file.read_text(encoding="utf-8") == "async":
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual(result.log_file.read_text(encoding="utf-8"), "async")
+            os.waitpid(result.process_id, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

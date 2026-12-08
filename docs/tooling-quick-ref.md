@@ -1,68 +1,31 @@
 # Tooling Quick Reference
 
-Use this page for command discovery. Policy lives in `AGENTS.md`; detailed procedures live in the linked workflow docs.
+Use the single execution surface defined in `docs/execution-contract.md` for text and command work.
 
-## Start and track
+## Batch and validate
 
-```bash
-make help
-git fetch origin
-gh pr status
-oc current
-oc next --scope <repo-scope> --limit 5
-oc queue --scope <repo-scope> --limit 10
-```
-
-- Read-only work may skip tracking and remote checks.
-- Implementation/delivery follows `docs/codememory-workflow.md` and uses a dedicated worktree.
-- Resume a known slice with `oc resume --scope <repo-scope> --task <task_id>`.
-- Create/close tracked work with `oc add task ...`, `oc add session ... --worktree . --task <task_id>`, `oc done ...`, and `oc end-session ...`.
-- At closeout or handoff, report up to three context-relevant ready tasks; check `ready` rather than assuming `oc next`'s top task is available.
-
-## Local validation
+Chain dependent commands with `&&`, or use one inline Python/Node script for related multi-file work. Keep output focused with normal shell filters.
 
 ```bash
-git diff --check
+rg -n "pattern" docs scripts tests
 python3 scripts/check_agent_standards.py
-python3 -m unittest discover -s tests -p 'test_*.py'
-make wiki-sync-check  # only for mirror-controlled docs
-make preflight        # wiki/Pages publication or preflight changes; regenerates docs/site/index.html
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
+git diff --check
 ```
 
-Use `make help` for the complete, repository-confirmed target list. Do not assume targets from another repository exist here.
-
-For Python projects:
+## Async commands and evaluation
 
 ```bash
-python3 -m py_compile <touched-files>
-uv run ruff check .
-uv run pytest -q
+python3 scripts/agent_bash.py --timeout 5 -- 'make test'
+python3 scripts/agent_bash.py --async -- 'python3 -m http.server'
+python3 scripts/evaluate_efficiency.py --input results.json
 ```
 
-For live-state behavior, use `.agents/skills/iterative-testing/SKILL.md` and `tmux` when static checks are insufficient.
+A timed-out or async process returns its PID and local log path. See `docs/execution-contract.md` and `docs/efficiency-evaluation.md`.
 
-## Search and delivery
+## Host and publishing references
 
-```bash
-rg -n "pattern" -g "*.md"
-fd -e md
-gh pr view <id>
-gh pr checks <id>
-```
-
-Run PR/merge/cleanup commands in the default Delivery lane or an explicit e2e flow. A `local-only`, `no-push`, or `no-PR` request excludes those commands. See `docs/github-cli.md` and `docs/orchestration-advanced.md`.
-
-## Optional tools
-
-- Browser automation is for UI-owned OAuth, install, re-auth, scope, or final-visual blockers; use shell first. See `docs/agent-browser.md`.
-- OpenCode image/concise commands are optional when `my_opencode` is available: `/image access --json`, `/image preference show --json`, `/image location show --json`, `/gateway concise status`.
-- Keep commands non-interactive and CI-safe.
-
-## References
-
-- `docs/codememory-workflow.md` — tracking, recovery, handoff, and closeout.
-- `docs/codememory-conventions.md` — Codememory taxonomy and repo defaults.
-- `docs/validation-policy.md` — checks, risk, review budgets, and exit criteria.
-- `docs/iterative-testing-workflow.md` — live-state and sandbox validation.
-- `docs/concise-communication-workflow.md` — concise communication behavior.
+- `docs/agent-tool-adapters.md` — native host registration boundary.
+- `docs/github-cli.md` — GitHub issue and PR operations.
 - `docs/agent-browser.md` — browser-only blockers.
+- `make help` — repository publishing and docs targets.

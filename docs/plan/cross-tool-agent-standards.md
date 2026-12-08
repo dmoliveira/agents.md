@@ -1,4 +1,6 @@
-# Cross-Tool Agent Standards
+# Historical Cross-Tool Agent Standards
+
+> Historical record: this completed plan documents the former Codememory-backed workflow. Current guidance is in `AGENTS.md` and `docs/execution-contract.md`.
 
 **Status:** done. Codememory `epic_134` and tasks `task_6315`, `task_6316`, and `task_6317` are complete.
 

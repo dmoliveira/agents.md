@@ -1,0 +1,243 @@
+"""Compare matched agent task runs for accuracy and execution efficiency."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+
+def _non_negative_int(value: Any, field: str, task_id: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{task_id}: {field} must be an integer")
+    if value < 0:
+        raise ValueError(f"{task_id}: {field} must be a non-negative integer")
+    return value
+
+
+def _cost(value: Any, task_id: str) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TypeError(f"{task_id}: cost_usd must be a number")
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation as error:
+        raise ValueError(
+            f"{task_id}: cost_usd must be a non-negative number"
+        ) from error
+    if not result.is_finite() or result < 0:
+        raise ValueError(f"{task_id}: cost_usd must be a non-negative number")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{task_id}: cost_usd must be finite")
+    return result
+
+
+def _parse_runs(rows: Any, label: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise TypeError(f"{label} must be a list of task results")
+    if not rows:
+        raise ValueError(f"{label} must be a non-empty list of task results")
+
+    parsed: dict[str, dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise TypeError(f"{label}[{index}] must be an object")
+        task_id = row.get("task_id")
+        if not isinstance(task_id, str):
+            raise TypeError(f"{label}[{index}].task_id must be a string")
+        if not task_id.strip():
+            raise ValueError(f"{label}[{index}].task_id must be a non-empty string")
+        if task_id in parsed:
+            raise ValueError(f"{label}: duplicate task_id {task_id!r}")
+
+        passed = row.get("passed")
+        if not isinstance(passed, bool):
+            raise TypeError(f"{task_id}: passed must be a boolean")
+        turns = row.get("turns")
+        if isinstance(turns, bool) or not isinstance(turns, int):
+            raise TypeError(f"{task_id}: turns must be an integer")
+        if turns < 1:
+            raise ValueError(f"{task_id}: turns must be a positive integer")
+
+        prompt_tokens = _non_negative_int(
+            row.get("prompt_tokens"), "prompt_tokens", task_id
+        )
+        completion_tokens = _non_negative_int(
+            row.get("completion_tokens"), "completion_tokens", task_id
+        )
+        cached_prompt_tokens = _non_negative_int(
+            row.get("cached_prompt_tokens"), "cached_prompt_tokens", task_id
+        )
+        if cached_prompt_tokens > prompt_tokens:
+            raise ValueError(
+                f"{task_id}: cached_prompt_tokens cannot exceed prompt_tokens"
+            )
+
+        parsed[task_id] = {
+            "passed": passed,
+            "turns": turns,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "cached_prompt_tokens": cached_prompt_tokens,
+            "cost_usd": _cost(row.get("cost_usd"), task_id),
+        }
+    return parsed
+
+
+def _summarize(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    task_count = len(rows)
+    passed_tasks = sum(row["passed"] for row in rows.values())
+    total_turns = sum(row["turns"] for row in rows.values())
+    prompt_tokens = sum(row["prompt_tokens"] for row in rows.values())
+    cached_prompt_tokens = sum(row["cached_prompt_tokens"] for row in rows.values())
+    completion_tokens = sum(row["completion_tokens"] for row in rows.values())
+    total_cost = sum((row["cost_usd"] for row in rows.values()), start=Decimal(0))
+    return {
+        "task_count": task_count,
+        "passed_tasks": passed_tasks,
+        "accuracy": round(passed_tasks / task_count, 6),
+        "total_turns": total_turns,
+        "mean_turns": round(total_turns / task_count, 3),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "total_cost_usd": float(total_cost),
+        "cached_prompt_tokens": cached_prompt_tokens,
+        "prompt_cache_hit_rate": (
+            round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
+        ),
+    }
+
+
+def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
+    prompt_tokens = row["prompt_tokens"]
+    cached_prompt_tokens = row["cached_prompt_tokens"]
+    return {
+        "passed": row["passed"],
+        "turns": row["turns"],
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": row["completion_tokens"],
+        "total_tokens": prompt_tokens + row["completion_tokens"],
+        "total_cost_usd": float(row["cost_usd"]),
+        "prompt_cache_hit_rate": (
+            round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
+        ),
+    }
+
+
+def compare_results(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise TypeError("input must be a JSON object with baseline and candidate lists")
+    baseline = _parse_runs(data.get("baseline"), "baseline")
+    candidate = _parse_runs(data.get("candidate"), "candidate")
+    if baseline.keys() != candidate.keys():
+        missing_candidate = sorted(baseline.keys() - candidate.keys())
+        missing_baseline = sorted(candidate.keys() - baseline.keys())
+        raise ValueError(
+            "baseline and candidate task_id sets must match "
+            f"(missing candidate: {missing_candidate}; missing baseline: {missing_baseline})"
+        )
+
+    baseline_summary = _summarize(baseline)
+    candidate_summary = _summarize(candidate)
+    lost_tasks = sorted(
+        task_id
+        for task_id in baseline
+        if baseline[task_id]["passed"] and not candidate[task_id]["passed"]
+    )
+    accuracy_maintained = (
+        candidate_summary["passed_tasks"] >= baseline_summary["passed_tasks"]
+    )
+    turns_increased = candidate_summary["total_turns"] > baseline_summary["total_turns"]
+    flags: list[dict[str, Any]] = []
+    if (
+        candidate_summary["passed_tasks"] < baseline_summary["passed_tasks"]
+        or lost_tasks
+    ):
+        flags.append(
+            {
+                "code": "accuracy_regression",
+                "message": "Candidate accuracy lost baseline coverage.",
+                "lost_tasks": lost_tasks,
+            }
+        )
+    if accuracy_maintained and turns_increased:
+        flags.append(
+            {
+                "code": "turn_count_regression",
+                "message": (
+                    "Candidate used more turns while maintaining or improving accuracy."
+                ),
+                "turn_delta": (
+                    candidate_summary["total_turns"] - baseline_summary["total_turns"]
+                ),
+            }
+        )
+
+    task_results: dict[str, Any] = {}
+    for task_id in sorted(baseline):
+        baseline_task = _task_summary(baseline[task_id])
+        candidate_task = _task_summary(candidate[task_id])
+        baseline_cache_rate = baseline_task["prompt_cache_hit_rate"]
+        candidate_cache_rate = candidate_task["prompt_cache_hit_rate"]
+        task_results[task_id] = {
+            "baseline": baseline_task,
+            "candidate": candidate_task,
+            "delta": {
+                "turns": candidate_task["turns"] - baseline_task["turns"],
+                "total_tokens": (
+                    candidate_task["total_tokens"] - baseline_task["total_tokens"]
+                ),
+                "total_cost_usd": (
+                    round(
+                        float(
+                            candidate[task_id]["cost_usd"]
+                            - baseline[task_id]["cost_usd"]
+                        ),
+                        8,
+                    )
+                ),
+                "prompt_cache_hit_rate": (
+                    candidate_cache_rate - baseline_cache_rate
+                    if baseline_cache_rate is not None
+                    and candidate_cache_rate is not None
+                    else None
+                ),
+            },
+        }
+
+    return {
+        "baseline": baseline_summary,
+        "candidate": candidate_summary,
+        "tasks": task_results,
+        "comparison": {
+            "accuracy_maintained": accuracy_maintained,
+            "turns_increased": turns_increased,
+        },
+        "flags": flags,
+        "passed": not flags,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--input", required=True, type=Path, help="comparison JSON file"
+    )
+    args = parser.parse_args(argv)
+    try:
+        data = json.loads(args.input.read_text(encoding="utf-8"))
+        report = compare_results(data)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as error:
+        print(f"efficiency-eval: {error}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

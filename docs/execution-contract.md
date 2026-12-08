@@ -1,0 +1,33 @@
+# Execution Contract
+
+Host adapters own registration; this repository specifies the portable interface.
+
+## One text execution surface
+
+Use one Bash tool or direct Python/TypeScript Code Mode for file reads and writes, search, and commands. Batch related work with `&&`, pipes, or inline scripts. Do not add dedicated file, search, edit, todo, memory, or agent-spawn tools.
+
+`view_media` is the only optional second tool, for images or screenshots whose contents cannot be safely represented as stdout text.
+
+## Timeout and async behavior
+
+The execution interface accepts a command, `timeout`, and `async`:
+
+- Normal completion returns command output and the exit status. The reference runner combines stdout and stderr.
+- `async=true` starts the process detached and returns immediately.
+- If `timeout` expires, detach the still-running process instead of killing it.
+- A detached result includes its PID and an absolute local log path containing stdout and stderr. The agent can inspect that file later with Bash.
+
+Keep the process non-interactive. The reference runner `scripts/agent_bash.py` implements this behavior:
+
+```bash
+python3 scripts/agent_bash.py --timeout 2 -- 'make test'
+python3 scripts/agent_bash.py --async -- 'python3 -m http.server'
+```
+
+The POSIX reference runner prints a JSON object with `status`, `pid`, and `log_file` when detached. Inspect the returned path with `tail` when needed. Logs default to `~/.cache/agents-md/processes`; set `AGENT_BASH_LOG_DIR` to choose another local directory. Other hosts can implement the same interface natively.
+
+## Filesystem state and subtasks
+
+Keep plans and checklists in ordinary Markdown in the worktree when they need to survive a turn or handoff. Do not introduce a task database, memory store, state machine, or orchestration service.
+
+When a subtask materially helps, invoke the installed agent's own CLI recursively through Bash. Keep any host-specific CLI syntax in the host adapter; do not wrap it in a new worker tool.

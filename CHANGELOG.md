@@ -2,7 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-## 2026-12-04 (Unreleased)
+## 2026-12-08 (Unreleased)
+
+### Changed
+- Replaced the long tool/workflow contract with a single execution surface, Markdown task state, and recursive native CLI use.
+- Added a timeout-aware Bash runner and efficiency comparison for accuracy, tokens, turns, cost, and prompt-cache hits.
+
+## 2026-12-04
 
 ### Changed
 - Refined and tightened `AGENTS.md` wording and lane-entry symmetry while preserving all rules and test contracts.

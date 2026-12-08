@@ -21,7 +21,7 @@ Use this guide when GitHub Wiki git remote provisioning is blocked and you still
 - Route readers to:
   - `docs/wiki-home-mirror.md`
   - `docs/wiki-bootstrap-runbook.md`
-  - `docs/operations-loop-runbook.md`
+  - `docs/execution-contract.md`
 
 ## Alternative path C: Dedicated fallback repository mirror
 

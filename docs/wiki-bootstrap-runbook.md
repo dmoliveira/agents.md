@@ -28,8 +28,7 @@ If clone succeeds, the wiki git remote is provisioned and automation can continu
 ## After provisioning
 
 - Keep wiki updates in sync with `README.md` and `docs/` changes.
-- Mirror the core workflow guidance, especially remote-alignment checks before implementation and before merge.
+- Mirror the minimal contract, execution details, and evaluation guidance.
 - Use `make wiki-sync-dry-run` before first push and `make wiki-sync-apply` when ready.
 - If provisioning remains blocked, publish via fallback repo: `https://github.com/dmoliveira/agents-md-wiki-fallback`.
 - Use small commits with clear PR notes.
-- Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the delivery loop is intentionally paused; otherwise continue while the next safe action is clear.

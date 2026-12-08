@@ -78,4 +78,4 @@ Skip `tmux` for simple read-only status checks that already return enough eviden
 - file-backed image preference paths resolving from the runtime repo instead of the active repo
 - session lifecycle only working after a digest refresh, or still failing even after digest/index state is written
 
-When these appear, capture the durable finding in Codememory and decide whether the fix belongs in this repo (guidance/runbook/test harness) or in the runtime implementation.
+When these appear, capture the finding in a Markdown plan, issue, or PR and decide whether the fix belongs in this repo (guidance/runbook/test harness) or in the runtime implementation.

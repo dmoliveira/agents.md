@@ -143,66 +143,63 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(skill_count, 2)
 
-    def test_iterative_testing_mode_gate_remains_explicit(self) -> None:
-        skill = (ROOT / ".agents/skills/iterative-testing/SKILL.md").read_text(
+    def test_always_on_prompt_is_small_and_names_one_execution_surface(self) -> None:
+        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(instructions.splitlines()), 15)
+        self.assertIn("one text execution tool", instructions)
+        self.assertIn("view_media", instructions)
+        self.assertIn(".agents/skills/<name>/SKILL.md", instructions)
+        self.assertNotIn("Codememory", instructions)
+        self.assertNotIn("execution lanes", instructions)
+
+    def test_execution_contract_uses_markdown_state_and_async_logs(self) -> None:
+        contract = (ROOT / "docs/execution-contract.md").read_text(encoding="utf-8")
+        for required in (
+            "timeout",
+            "async=true",
+            "absolute local log path",
+            "ordinary Markdown",
+            "recursively through Bash",
+        ):
+            self.assertIn(required, contract)
+        self.assertNotIn("Codememory", contract)
+
+    def test_adapter_limits_extra_tool_to_media(self) -> None:
+        adapter = (ROOT / "docs/agent-tool-adapters.md").read_text(encoding="utf-8")
+        self.assertIn("one text execution surface", adapter)
+        self.assertIn("Do not register separate file", adapter)
+        self.assertIn("Add `view_media` only", adapter)
+
+    def test_efficiency_evaluation_tracks_required_metrics(self) -> None:
+        evaluation = (ROOT / "docs/efficiency-evaluation.md").read_text(
             encoding="utf-8"
         )
-        for mode in ("`off` disables", "`auto` applies", "`on` applies"):
-            self.assertIn(mode, skill)
+        for metric in (
+            "accuracy",
+            "tokens",
+            "turns",
+            "dollar cost",
+            "prompt-cache hit rate",
+        ):
+            self.assertIn(metric, evaluation)
+        self.assertTrue((ROOT / "scripts/evaluate_efficiency.py").is_file())
 
-    def test_iterative_testing_defaults_to_auto(self) -> None:
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("Iterative testing defaults to `auto`", instructions)
+    def test_obsolete_tracker_and_orchestration_guides_are_removed(self) -> None:
+        for path in (
+            "docs/codememory-workflow.md",
+            "docs/codememory-conventions.md",
+            "docs/orchestration-advanced.md",
+            "docs/operations-loop-runbook.md",
+            ".codememory/config.yaml",
+        ):
+            self.assertFalse((ROOT / path).exists(), path)
 
-    def test_lane_selection_uses_full_request(self) -> None:
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("Classify the full request before the first mutation", instructions)
-        self.assertIn("Use the highest lane it already needs", instructions)
-        self.assertIn("review-only requests", instructions)
-        self.assertIn("review-plus-ship request", instructions)
-        self.assertNotIn("Start in the narrowest lane", instructions)
-
-    def test_merge_requires_green_checks_and_blocker_free_review(self) -> None:
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn(
-            "merge when required checks pass and the latest review has no blocker",
-            instructions,
-        )
-
-    def test_missing_codememory_blocks_remote_delivery(self) -> None:
-        workflow = (ROOT / "docs/codememory-workflow.md").read_text(encoding="utf-8")
-        self.assertIn("When the Codememory CLI is missing", workflow)
-        self.assertIn("do not push, open/update a PR, merge, delete state", workflow)
-        self.assertIn("**large-depth or high-risk** work", workflow)
-
-    def test_legacy_tracking_tools_are_excluded(self) -> None:
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("Never use `br` or Agent Mail", instructions)
-
-    def test_concise_mode_explicit_off_remains_authoritative(self) -> None:
+    def test_concise_mode_preserves_semantics(self) -> None:
         skill = (ROOT / ".agents/skills/concise-mode/SKILL.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("explicit `off` remains authoritative", skill)
-
-    def test_concise_default_preserves_meaning(self) -> None:
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        workflow = (ROOT / "docs/concise-communication-workflow.md").read_text(
-            encoding="utf-8"
-        )
-        skill = (ROOT / ".agents/skills/concise-mode/SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("Concise mode defaults to `full`", instructions)
-        self.assertIn("defaults to `full` in `AGENTS.md`", workflow)
         self.assertIn("Preserve negation", skill)
-        self.assertIn("never drop words mechanically", skill)
-
-    def test_next_tasks_require_verified_readiness(self) -> None:
-        workflow = (ROOT / "docs/codememory-workflow.md").read_text(encoding="utf-8")
-        self.assertIn("Recommend only tasks marked ready", workflow)
-        self.assertIn("`top_task` can have `ready: false`", workflow)
-        self.assertIn("If Codememory is unavailable", workflow)
+        self.assertIn("`off` remains authoritative", skill)
 
 
 if __name__ == "__main__":

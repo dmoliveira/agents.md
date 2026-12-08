@@ -2,4 +2,3 @@
 .opencode/
 .codememory/*
 !.codememory/
-!.codememory/config.yaml

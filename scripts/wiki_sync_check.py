@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate alignment between wiki snippet and wiki mirror docs."""
 
 from __future__ import annotations
@@ -7,12 +6,10 @@ import sys
 from pathlib import Path
 
 REQUIRED_BEHAVIOR = [
-    "- Use dedicated worktrees for implementation/delivery; read-only reviews need none.",
-    "- Track implementation and handoffs with Codememory (`oc`).",
-    "- Check remote state before coding and again before merge.",
-    "- Keep commits small and focused.",
-    "- Use concise output and show relevant ready `oc` tasks at delivery closeout or handoff.",
-    "- Emit `<CONTINUE-LOOP>` only when the runtime needs a new turn or the cycle is intentionally paused; otherwise continue while the next safe action is clear.",
+    "- Use one text execution surface; add `view_media` only for non-text image inspection.",
+    "- Keep plans and checklists in ordinary Markdown.",
+    "- Detach timed-out commands and return a local log path.",
+    "- Compare accuracy, tokens, turns, cost, and prompt-cache hits.",
 ]
 
 REQUIRED_SNIPPET = [
@@ -20,7 +17,8 @@ REQUIRED_SNIPPET = [
     "- Operating contract: [AGENTS.md](https://github.com/dmoliveira/agents.md/blob/main/AGENTS.md)",
     "- Docs hub: [docs/index.md](https://github.com/dmoliveira/agents.md/blob/main/docs/index.md)",
     "- Tooling quick reference: [docs/tooling-quick-ref.md](https://github.com/dmoliveira/agents.md/blob/main/docs/tooling-quick-ref.md)",
-    "- Advanced orchestration: [docs/orchestration-advanced.md](https://github.com/dmoliveira/agents.md/blob/main/docs/orchestration-advanced.md)",
+    "- Execution details: [docs/execution-contract.md](https://github.com/dmoliveira/agents.md/blob/main/docs/execution-contract.md)",
+    "- Evaluation: [docs/efficiency-evaluation.md](https://github.com/dmoliveira/agents.md/blob/main/docs/efficiency-evaluation.md)",
     "- Support this work: [docs/support-the-project.md](https://github.com/dmoliveira/agents.md/blob/main/docs/support-the-project.md)",
     *REQUIRED_BEHAVIOR,
 ]
@@ -30,14 +28,11 @@ REQUIRED_MIRROR = [
     "- Operating contract: [AGENTS.md](../AGENTS.md)",
     "- Docs hub: [docs/index.md](index.md)",
     "- Tooling quick reference: [docs/tooling-quick-ref.md](tooling-quick-ref.md)",
-    "- Advanced orchestration: [docs/orchestration-advanced.md](orchestration-advanced.md)",
+    "- Execution details: [docs/execution-contract.md](execution-contract.md)",
+    "- Evaluation: [docs/efficiency-evaluation.md](efficiency-evaluation.md)",
     "- Support this work: [docs/support-the-project.md](support-the-project.md)",
     *REQUIRED_BEHAVIOR,
 ]
-
-LEGACY_CONTINUATION = (
-    "<CONTINUE-LOOP>` when tasks remain or the next execution slice is already clear."
-)
 
 
 def missing(content: str, required: list[str]) -> list[str]:
@@ -54,13 +49,7 @@ def main() -> int:
 
     snippet_missing = missing(snippet, REQUIRED_SNIPPET)
     mirror_missing = missing(mirror, REQUIRED_MIRROR)
-    legacy_found = [
-        path
-        for path, content in (("snippet", snippet), ("mirror", mirror))
-        if LEGACY_CONTINUATION in content
-    ]
-
-    if not snippet_missing and not mirror_missing and not legacy_found:
+    if not snippet_missing and not mirror_missing:
         print("wiki-sync-check: ok")
         return 0
 
@@ -73,11 +62,6 @@ def main() -> int:
         print("wiki-sync-check: missing mirror entries:")
         for item in mirror_missing:
             print(f"  - {item}")
-
-    if legacy_found:
-        print("wiki-sync-check: legacy continuation wording found in:")
-        for path in legacy_found:
-            print(f"  - {path}")
 
     return 1
 

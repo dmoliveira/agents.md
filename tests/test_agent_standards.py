@@ -138,6 +138,21 @@ class SkillMetadataTests(unittest.TestCase):
 
 
 class RepositoryContractTests(unittest.TestCase):
+    def test_consumer_resolves_shared_files_and_detects_broken_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            instructions = project / "AGENTS.md"
+            instructions.symlink_to(ROOT / "AGENTS.md")
+            skills = project / ".agents"
+            skills.symlink_to(ROOT / ".agents", target_is_directory=True)
+            self.assertEqual(check_repository(project), ([], 2))
+            skills.unlink()
+            skills.symlink_to(project / "missing")
+            self.assertTrue(check_repository(project)[0])
+            instructions.unlink()
+            instructions.symlink_to(project / "missing")
+            self.assertTrue(check_repository(project)[0])
+
     def test_repository_skill_layout_passes(self) -> None:
         errors, skill_count = check_repository(ROOT)
         self.assertEqual(errors, [])

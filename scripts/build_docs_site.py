@@ -132,9 +132,9 @@ def build_html(
     changelog_html = render_release_lists(changelog_sections)
     docs_html = render_docs_sections(docs_sections)
     quick_steps = (
-        "<li><strong>Read</strong><span>Start with AGENTS.md and the docs hub.</span></li>"
-        "<li><strong>Branch</strong><span>For implementation or delivery, use a dedicated worktree.</span></li>"
-        "<li><strong>Ship</strong><span>Iterate fast, validate at the pre-PR gate, then commit once.</span></li>"
+        "<li><strong>Link</strong><span>Use the shared AGENTS.md and .agents directory together.</span></li>"
+        "<li><strong>Check</strong><span>Validate skill metadata and references with check_agent_standards.py.</span></li>"
+        "<li><strong>Measure</strong><span>Compare matched tasks with evaluate_efficiency.py.</span></li>"
     )
 
     return f"""<!doctype html>
@@ -313,11 +313,10 @@ def build_html(
       <section class="hero">
         <article class="hero-card">
           <span class="eyebrow">Fresh on GitHub Pages</span>
-          <h1>Parallel agent delivery, without the coordination drift.</h1>
+          <h1>Shared instructions for coding agents.</h1>
           <p>
-            A production-minded playbook for worktree-based execution, key-gate validation,
-            focused commits, and clean handoffs. This landing page is generated from the repo's
-            docs index, changelog, and version so it stays current with the latest notes.
+            Use one short contract across OpenCode and Codex. Load skills on demand
+            and measure the effect of changes on accuracy, turns and token use.
           </p>
           <div class="hero-meta">
             <span class="meta-chip">Tagged release v{escape(version)}</span>
@@ -344,8 +343,8 @@ def build_html(
             <span class="stat-value">{escape(changelog_date)}</span>
           </div>
           <div class="stat">
-            <span class="stat-label">Delivery style</span>
-            <span class="stat-value">Worktrees + key-gate validation</span>
+            <span class="stat-label">Execution</span>
+            <span class="stat-value">Bash or Code Mode</span>
           </div>
           <p class="mini-note">The page is regenerated from the docs index and changelog during preflight and deploy.</p>
         </aside>
@@ -354,16 +353,15 @@ def build_html(
       <section class="grid">
         <article class="panel">
           <h2>Quick start</h2>
-          <p>Use the page as a launchpad: understand the model, jump into the contract, then ship from a dedicated worktree.</p>
+          <p>Start with the contract and the adapter guide for your host.</p>
           <ol class="step-list">{quick_steps}</ol>
         </article>
         <aside class="panel">
           <h2>What this optimizes for</h2>
-          <p class="mini-note">A tighter delivery loop with less review churn, fewer coordination mistakes, and faster onboarding for both people and agents.</p>
           <ol class="step-list">
-            <li><strong>Scope</strong><span>One issue or task at a time to reduce branch and context drift.</span></li>
-            <li><strong>Speed</strong><span>Fast local iteration, then required validation at key gates instead of every edit.</span></li>
-            <li><strong>Clarity</strong><span>Concise docs, a docs hub, and explicit plan states so active work is obvious.</span></li>
+            <li><strong>Context</strong><span>Keep procedures in skills rather than every prompt.</span></li>
+            <li><strong>Speed</strong><span>Batch independent work and run checks that cover the change.</span></li>
+            <li><strong>Accuracy</strong><span>Flag lost coverage even when the overall score stays level.</span></li>
           </ol>
         </aside>
       </section>

@@ -10,6 +10,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+OPTIONAL_METRICS = ("elapsed_seconds", "tool_calls")
+
 
 def _non_negative_int(value: Any, field: str, task_id: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
@@ -19,7 +21,9 @@ def _non_negative_int(value: Any, field: str, task_id: str) -> int:
     return value
 
 
-def _cost(value: Any, task_id: str) -> Decimal:
+def _cost(value: Any, task_id: str) -> Decimal | None:
+    if value is None:
+        return None
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise TypeError(f"{task_id}: cost_usd must be a number")
     try:
@@ -30,12 +34,12 @@ def _cost(value: Any, task_id: str) -> Decimal:
         ) from error
     if not result.is_finite() or result < 0:
         raise ValueError(f"{task_id}: cost_usd must be a non-negative number")
-    if isinstance(value, float) and not math.isfinite(value):
+    if not math.isfinite(result):
         raise ValueError(f"{task_id}: cost_usd must be finite")
     return result
 
 
-def _parse_runs(rows: Any, label: str) -> dict[str, dict[str, Any]]:
+def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, dict[str, Any]]:
     if not isinstance(rows, list):
         raise TypeError(f"{label} must be a list of task results")
     if not rows:
@@ -76,14 +80,31 @@ def _parse_runs(rows: Any, label: str) -> dict[str, dict[str, Any]]:
                 f"{task_id}: cached_prompt_tokens cannot exceed prompt_tokens"
             )
 
+        cost = _cost(row.get("cost_usd"), task_id)
         parsed[task_id] = {
             "passed": passed,
             "turns": turns,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "cached_prompt_tokens": cached_prompt_tokens,
-            "cost_usd": _cost(row.get("cost_usd"), task_id),
+            "cost_usd": None if zero_cost_unknown and cost == 0 else cost,
         }
+        if "elapsed_seconds" in row:
+            seconds = row["elapsed_seconds"]
+            if type(seconds) not in (float, int) or seconds < 0 or not math.isfinite(seconds):
+                raise ValueError(f"{task_id}: elapsed_seconds must be finite and non-negative")
+            parsed[task_id]["elapsed_seconds"] = seconds
+        if "tool_calls" in row:
+            parsed[task_id]["tool_calls"] = _non_negative_int(
+                row["tool_calls"], "tool_calls", task_id
+            )
+        if "tools" in row:
+            tools = row["tools"]
+            if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+                raise TypeError(f"{task_id}: tools must be a list of tool names")
+            if parsed[task_id].get("tool_calls", len(tools)) != len(tools):
+                raise ValueError(f"{task_id}: tool_calls disagrees with tools")
+            parsed[task_id]["tool_calls"] = len(tools)
     return parsed
 
 
@@ -94,7 +115,7 @@ def _summarize(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     prompt_tokens = sum(row["prompt_tokens"] for row in rows.values())
     cached_prompt_tokens = sum(row["cached_prompt_tokens"] for row in rows.values())
     completion_tokens = sum(row["completion_tokens"] for row in rows.values())
-    total_cost = sum((row["cost_usd"] for row in rows.values()), start=Decimal(0))
+    costs = [row["cost_usd"] for row in rows.values() if row["cost_usd"] is not None]
     return {
         "task_count": task_count,
         "passed_tasks": passed_tasks,
@@ -104,7 +125,8 @@ def _summarize(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
-        "total_cost_usd": float(total_cost),
+        "priced_tasks": len(costs),
+        "total_cost_usd": float(sum(costs)) if len(costs) == task_count else None,
         "cached_prompt_tokens": cached_prompt_tokens,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
@@ -118,21 +140,22 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "passed": row["passed"],
         "turns": row["turns"],
+        **{key: row[key] for key in OPTIONAL_METRICS if key in row},
         "prompt_tokens": prompt_tokens,
         "completion_tokens": row["completion_tokens"],
         "total_tokens": prompt_tokens + row["completion_tokens"],
-        "total_cost_usd": float(row["cost_usd"]),
+        "total_cost_usd": float(row["cost_usd"]) if row["cost_usd"] is not None else None,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
         ),
     }
 
 
-def compare_results(data: Any) -> dict[str, Any]:
+def compare_results(data: Any, *, zero_cost_unknown: bool = False) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("input must be a JSON object with baseline and candidate lists")
-    baseline = _parse_runs(data.get("baseline"), "baseline")
-    candidate = _parse_runs(data.get("candidate"), "candidate")
+    baseline = _parse_runs(data.get("baseline"), "baseline", zero_cost_unknown=zero_cost_unknown)
+    candidate = _parse_runs(data.get("candidate"), "candidate", zero_cost_unknown=zero_cost_unknown)
     if baseline.keys() != candidate.keys():
         missing_candidate = sorted(baseline.keys() - candidate.keys())
         missing_baseline = sorted(candidate.keys() - baseline.keys())
@@ -148,9 +171,7 @@ def compare_results(data: Any) -> dict[str, Any]:
         for task_id in baseline
         if baseline[task_id]["passed"] and not candidate[task_id]["passed"]
     )
-    accuracy_maintained = (
-        candidate_summary["passed_tasks"] >= baseline_summary["passed_tasks"]
-    )
+    accuracy_maintained = not lost_tasks
     turns_increased = candidate_summary["total_turns"] > baseline_summary["total_turns"]
     flags: list[dict[str, Any]] = []
     if (
@@ -177,28 +198,58 @@ def compare_results(data: Any) -> dict[str, Any]:
             }
         )
 
+    token_delta = candidate_summary["total_tokens"] - baseline_summary["total_tokens"]
+    if accuracy_maintained and token_delta > 0:
+        flags.append({"code": "token_regression", "token_delta": token_delta})
+    comparison = {
+        "accuracy_maintained": accuracy_maintained,
+        "turns_increased": turns_increased,
+        "tokens_increased": token_delta > 0,
+    }
+    for metric in OPTIONAL_METRICS:
+        if not any(metric in row for run in (baseline, candidate) for row in run.values()):
+            continue
+        key = f"total_{metric}"
+        for run, summary in ((baseline, baseline_summary), (candidate, candidate_summary)):
+            if not all(metric in row for row in run.values()):
+                raise ValueError(f"{metric} must be measured on every task in both runs")
+            summary[key] = round(sum(row[metric] for row in run.values()), 9)
+        delta = round(candidate_summary[key] - baseline_summary[key], 9)
+        comparison[f"{metric}_increased"] = delta > 0
+        if accuracy_maintained and delta > 0:
+            flags.append({
+                "code": "latency_regression" if metric == "elapsed_seconds" else "tool_call_regression",
+                f"{metric}_delta": delta,
+            })
+
     task_results: dict[str, Any] = {}
+    hidden_increases = {}
     for task_id in sorted(baseline):
         baseline_task = _task_summary(baseline[task_id])
         candidate_task = _task_summary(candidate[task_id])
+        turn_delta = candidate_task["turns"] - baseline_task["turns"]
+        if accuracy_maintained and not turns_increased and turn_delta > 0:
+            hidden_increases[task_id] = turn_delta
         baseline_cache_rate = baseline_task["prompt_cache_hit_rate"]
         candidate_cache_rate = candidate_task["prompt_cache_hit_rate"]
+        baseline_cost = baseline[task_id]["cost_usd"]
+        candidate_cost = candidate[task_id]["cost_usd"]
         task_results[task_id] = {
             "baseline": baseline_task,
             "candidate": candidate_task,
             "delta": {
-                "turns": candidate_task["turns"] - baseline_task["turns"],
+                **{
+                    key: round(candidate_task[key] - baseline_task[key], 9)
+                    for key in OPTIONAL_METRICS if key in baseline_task
+                },
+                "turns": turn_delta,
                 "total_tokens": (
                     candidate_task["total_tokens"] - baseline_task["total_tokens"]
                 ),
                 "total_cost_usd": (
-                    round(
-                        float(
-                            candidate[task_id]["cost_usd"]
-                            - baseline[task_id]["cost_usd"]
-                        ),
-                        8,
-                    )
+                    round(float(candidate_cost - baseline_cost), 8)
+                    if baseline_cost is not None and candidate_cost is not None
+                    else None
                 ),
                 "prompt_cache_hit_rate": (
                     candidate_cache_rate - baseline_cache_rate
@@ -209,14 +260,14 @@ def compare_results(data: Any) -> dict[str, Any]:
             },
         }
 
+    if hidden_increases:
+        flags.append({"code": "task_turn_regression", "turn_deltas": hidden_increases})
+
     return {
         "baseline": baseline_summary,
         "candidate": candidate_summary,
         "tasks": task_results,
-        "comparison": {
-            "accuracy_maintained": accuracy_maintained,
-            "turns_increased": turns_increased,
-        },
+        "comparison": comparison,
         "flags": flags,
         "passed": not flags,
     }
@@ -227,11 +278,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--input", required=True, type=Path, help="comparison JSON file"
     )
+    parser.add_argument(
+        "--zero-cost-unknown", action="store_true",
+        help="treat zero costs in both runs as unavailable provider pricing",
+    )
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
-        report = compare_results(data)
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as error:
+        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown)
+    except (OSError, OverflowError, TypeError, ValueError) as error:
         print(f"efficiency-eval: {error}", file=sys.stderr)
         return 2
 

@@ -11,7 +11,7 @@ help:
 	@printf "  %-24s %s\n" "help" "Show this help"
 	@printf "  %-24s %s\n" "preflight" "Validate auth, workflows, and wiki readiness"
 	@printf "  %-24s %s\n" "site-build" "Regenerate the GitHub Pages landing page"
-	@printf "  %-24s %s\n" "slash-audit" "Run the runtime slash-command audit harness"
+	@printf "  %-24s %s\n" "slash-audit" "Check global OpenCode V2 commands (read-only)"
 	@printf "  %-24s %s\n" "docs-checks-dispatch" "Trigger docs link checks workflow"
 	@printf "  %-24s %s\n" "pages-dispatch" "Trigger docs Pages deploy workflow"
 	@printf "  %-24s %s\n" "wiki-probe-dispatch" "Trigger wiki remote probe workflow"

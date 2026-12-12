@@ -4,7 +4,7 @@ Use the single execution surface defined in `docs/execution-contract.md` for tex
 
 ## Batch and validate
 
-Chain dependent commands with `&&`, or use one inline Python/Node script for related multi-file work. Keep output focused with normal shell filters.
+Batch independent work. Use one inline Python/Node script for related multi-file work. Keep output focused with normal shell filters.
 
 ```bash
 rg -n "pattern" docs scripts tests

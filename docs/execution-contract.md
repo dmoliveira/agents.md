@@ -4,7 +4,7 @@ Host adapters own registration; this repository specifies the portable interface
 
 ## One text execution surface
 
-Use one Bash tool or direct Python/TypeScript Code Mode for file reads and writes, search, and commands. Batch related work with `&&`, pipes, or inline scripts. Do not add dedicated file, search, edit, todo, memory, or agent-spawn tools.
+Use one Bash tool or direct Python/TypeScript Code Mode for file reads and writes, search, and commands. Batch independent work. Do not add dedicated file, search, edit, todo, memory, or agent-spawn tools.
 
 `view_media` is the only optional second tool, for images or screenshots whose contents cannot be safely represented as stdout text.
 
@@ -13,6 +13,7 @@ Use one Bash tool or direct Python/TypeScript Code Mode for file reads and write
 The execution interface accepts a command, `timeout`, and `async`:
 
 - Normal completion returns command output and the exit status. The reference runner combines stdout and stderr.
+- The CLI previews the first and last 6,000 bytes of larger results and reports the private full log path on stderr. `--max-bytes N` changes the total preview budget; `0` opts into full output. A single quoted string runs as a Bash script; separate arguments preserve their literal values.
 - `async=true` starts the process detached and returns immediately.
 - If `timeout` expires, detach the still-running process instead of killing it.
 - A detached result includes its PID and an absolute local log path containing stdout and stderr. The agent can inspect that file later with Bash.
@@ -30,4 +31,4 @@ The POSIX reference runner prints a JSON object with `status`, `pid`, and `log_f
 
 Keep plans and checklists in ordinary Markdown in the worktree when they need to survive a turn or handoff. Do not introduce a task database, memory store, state machine, or orchestration service.
 
-When a subtask materially helps, invoke the installed agent's own CLI recursively through Bash. Keep any host-specific CLI syntax in the host adapter; do not wrap it in a new worker tool.
+Only for explicitly requested delegation, invoke the installed agent's own CLI recursively through Bash. Keep host-specific syntax in the host adapter.

@@ -13,6 +13,8 @@ Pass a JSON file to `scripts/evaluate_efficiency.py`:
       "task_id": "task-001",
       "passed": true,
       "turns": 5,
+      "elapsed_seconds": 6.2,
+      "tool_calls": 4,
       "prompt_tokens": 12000,
       "completion_tokens": 900,
       "cached_prompt_tokens": 7000,
@@ -24,6 +26,8 @@ Pass a JSON file to `scripts/evaluate_efficiency.py`:
       "task_id": "task-001",
       "passed": true,
       "turns": 4,
+      "elapsed_seconds": 4.7,
+      "tool_calls": 3,
       "prompt_tokens": 8000,
       "completion_tokens": 700,
       "cached_prompt_tokens": 5000,
@@ -33,7 +37,17 @@ Pass a JSON file to `scripts/evaluate_efficiency.py`:
 }
 ```
 
-Each run must contain the same unique task IDs. `passed` is the task's accuracy result; token counts, turns, cache counts, and cost must come from the runtime/provider measurement. Use the same turn definition for both runs; accuracy is reported as a fraction from `0` to `1`.
+Each run must contain the same unique task IDs. `passed` is the task's accuracy result; token counts, turns and cache counts come from the runtime. Use the same turn definition for both runs; accuracy is reported as a fraction from `0` to `1`.
+
+Optional measurements: supply wall time as `elapsed_seconds` and tool invocations
+as `tool_calls` or a `tools` array of names (one per call, including repeats).
+Provide each of these fields for every task in both runs or omit it throughout.
+The report omits tool names.
+
+For unavailable pricing, omit `cost_usd` or use `null`. A measured `0` counts
+as priced. If an exporter uses zero as a placeholder, pass `--zero-cost-unknown`
+to treat all zero prices in both runs as unknown. For data mixing free and
+unpriced tasks, use explicit `0` and `null` without the flag.
 
 ## Run and interpret
 
@@ -41,6 +55,21 @@ Each run must contain the same unique task IDs. `passed` is the task's accuracy 
 python3 scripts/evaluate_efficiency.py --input results.json
 ```
 
-The JSON report includes per-task metrics and aggregate accuracy, prompt/completion/total tokens, total and mean turns, total dollar cost, and weighted prompt-cache hit rate. It flags accuracy loss and any increase in total turns when accuracy is maintained or improved. Exit codes: `0` no flagged regression, `1` regression, `2` invalid input.
+The report compares accuracy, turns, tokens, dollar cost, weighted prompt-cache hit rate,
+and any measured time and tool counts. `priced_tasks` counts tasks with known
+prices in each run. `total_cost_usd` is `null` for an incompletely priced run, and a
+task's cost delta is `null` unless both prices are known. Missing prices do
+not affect the regression checks.
+
+- Losing a previously passing task is a regression even if another task improves.
+- With coverage preserved, increases in total turns, tokens, elapsed seconds
+  or tool calls are flagged. A latency flag is a signal to examine variance.
+- With coverage preserved and total turns flat or lower, `task_turn_regression` identifies
+  individual increases in `turn_deltas`. For example, 4 → 2 turns on A and
+  1 → 2 on B saves one turn overall but flags B (+1). `turns_increased` still
+  describes the aggregate. A rising total produces only the existing
+  `turn_count_regression` turn flag.
+
+Exit codes: `0` no flagged regression, `1` regression, `2` invalid input.
 
 Compare like with like: same tasks, model/provider, and runtime settings. Treat token, cost, and cache changes as measured outcomes; do not claim an efficiency gain from prompt length alone.

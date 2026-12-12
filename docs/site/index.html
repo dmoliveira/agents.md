@@ -174,11 +174,10 @@
       <section class="hero">
         <article class="hero-card">
           <span class="eyebrow">Fresh on GitHub Pages</span>
-          <h1>Parallel agent delivery, without the coordination drift.</h1>
+          <h1>Shared instructions for coding agents.</h1>
           <p>
-            A production-minded playbook for worktree-based execution, key-gate validation,
-            focused commits, and clean handoffs. This landing page is generated from the repo's
-            docs index, changelog, and version so it stays current with the latest notes.
+            Use one short contract across OpenCode and Codex. Load skills on demand
+            and measure the effect of changes on accuracy, turns and token use.
           </p>
           <div class="hero-meta">
             <span class="meta-chip">Tagged release v0.1.0</span>
@@ -205,8 +204,8 @@
             <span class="stat-value">2026-12-08 (Unreleased)</span>
           </div>
           <div class="stat">
-            <span class="stat-label">Delivery style</span>
-            <span class="stat-value">Worktrees + key-gate validation</span>
+            <span class="stat-label">Execution</span>
+            <span class="stat-value">Bash or Code Mode</span>
           </div>
           <p class="mini-note">The page is regenerated from the docs index and changelog during preflight and deploy.</p>
         </aside>
@@ -215,16 +214,15 @@
       <section class="grid">
         <article class="panel">
           <h2>Quick start</h2>
-          <p>Use the page as a launchpad: understand the model, jump into the contract, then ship from a dedicated worktree.</p>
-          <ol class="step-list"><li><strong>Read</strong><span>Start with AGENTS.md and the docs hub.</span></li><li><strong>Branch</strong><span>For implementation or delivery, use a dedicated worktree.</span></li><li><strong>Ship</strong><span>Iterate fast, validate at the pre-PR gate, then commit once.</span></li></ol>
+          <p>Start with the contract and the adapter guide for your host.</p>
+          <ol class="step-list"><li><strong>Link</strong><span>Use the shared AGENTS.md and .agents directory together.</span></li><li><strong>Check</strong><span>Validate skill metadata and references with check_agent_standards.py.</span></li><li><strong>Measure</strong><span>Compare matched tasks with evaluate_efficiency.py.</span></li></ol>
         </article>
         <aside class="panel">
           <h2>What this optimizes for</h2>
-          <p class="mini-note">A tighter delivery loop with less review churn, fewer coordination mistakes, and faster onboarding for both people and agents.</p>
           <ol class="step-list">
-            <li><strong>Scope</strong><span>One issue or task at a time to reduce branch and context drift.</span></li>
-            <li><strong>Speed</strong><span>Fast local iteration, then required validation at key gates instead of every edit.</span></li>
-            <li><strong>Clarity</strong><span>Concise docs, a docs hub, and explicit plan states so active work is obvious.</span></li>
+            <li><strong>Context</strong><span>Keep procedures in skills rather than every prompt.</span></li>
+            <li><strong>Speed</strong><span>Batch independent work and run checks that cover the change.</span></li>
+            <li><strong>Accuracy</strong><span>Flag lost coverage even when the overall score stays level.</span></li>
           </ol>
         </aside>
       </section>
@@ -241,7 +239,7 @@
         <aside class="panel">
           <h2>Docs map</h2>
           <p>Generated from `docs/index.md` so the page reflects the current operator entrypoints.</p>
-          <div class="map"><section class="map-card"><h3>Core</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/AGENTS.md">../AGENTS.md</a><span>minimal shared agent contract</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/execution-contract.md">execution-contract.md</a><span>one-tool interface, async process logs, Markdown state, and recursive CLI use</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/agent-tool-adapters.md">agent-tool-adapters.md</a><span>host discovery and registration boundary</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/efficiency-evaluation.md">efficiency-evaluation.md</a><span>result schema and accuracy/efficiency comparison</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/validation-policy.md">validation-policy.md</a><span>focused checks for this repository</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/tooling-quick-ref.md">tooling-quick-ref.md</a><span>common commands</span></li></ul></section><section class="map-card"><h3>Optional guidance</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/iterative-testing-workflow.md">iterative-testing-workflow.md</a><span>live-state and sandbox checks</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/concise-communication-workflow.md">concise-communication-workflow.md</a><span>concise output without losing meaning</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/github-cli.md">github-cli.md</a><span>GitHub CLI usage</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/agent-browser.md">agent-browser.md</a><span>user-operated browser authorization boundaries</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/design-image-decision-guide.md">design-image-decision-guide.md</a><span>CLI generation and screenshot inspection</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/codex-image-cli.md">codex-image-cli.md</a><span>non-interactive Image API usage</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/runtime-slash-command-audit.md">runtime-slash-command-audit.md</a><span>runtime-backed slash-command audit</span></li></ul></section><section class="map-card"><h3>Plans and skills</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/plan/README.md">plan/README.md</a><span>ordinary Markdown plans</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/shared-skills.md">shared-skills.md</a><span>portable skill layout</span></li></ul></section><section class="map-card"><h3>Publishing and support</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/site/index.html">site/index.html</a><span>generated GitHub Pages landing page</span></li></ul></section></div>
+          <div class="map"><section class="map-card"><h3>Core</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/AGENTS.md">../AGENTS.md</a><span>minimal shared agent contract</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/execution-contract.md">execution-contract.md</a><span>one-tool interface, async process logs, Markdown state, and recursive CLI use</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/agent-tool-adapters.md">agent-tool-adapters.md</a><span>host discovery and registration boundary</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/efficiency-evaluation.md">efficiency-evaluation.md</a><span>result schema and accuracy/efficiency comparison</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/validation-policy.md">validation-policy.md</a><span>focused checks for this repository</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/tooling-quick-ref.md">tooling-quick-ref.md</a><span>common commands</span></li></ul></section><section class="map-card"><h3>Optional guidance</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/iterative-testing-workflow.md">iterative-testing-workflow.md</a><span>live-state and sandbox checks</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/concise-communication-workflow.md">concise-communication-workflow.md</a><span>concise output without losing meaning</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/github-cli.md">github-cli.md</a><span>GitHub CLI usage</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/agent-browser.md">agent-browser.md</a><span>user-operated browser authorization boundaries</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/design-image-decision-guide.md">design-image-decision-guide.md</a><span>CLI generation and screenshot inspection</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/codex-image-cli.md">codex-image-cli.md</a><span>non-interactive Image API usage</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/runtime-slash-command-audit.md">runtime-slash-command-audit.md</a><span>read-only OpenCode V2 command audit</span></li></ul></section><section class="map-card"><h3>Plans and skills</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/plan/README.md">plan/README.md</a><span>ordinary Markdown plans</span></li><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/shared-skills.md">shared-skills.md</a><span>portable skill layout</span></li></ul></section><section class="map-card"><h3>Publishing and support</h3><ul><li><a href="https://github.com/dmoliveira/agents.md/blob/main/docs/site/index.html">site/index.html</a><span>generated GitHub Pages landing page</span></li></ul></section></div>
         </aside>
       </section>
 

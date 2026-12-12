@@ -1,15 +1,34 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
-from scripts.agent_bash import run_bash
+from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_large_failure_keeps_private_full_log_and_bounded_head_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            result = run_bash("printf 'start-middle-end'; exit 3",
+                              log_dir=Path(temporary), max_bytes=10)
+            self.assertEqual(result.return_code, 3)
+            self.assertEqual(result.output, "start\n…\ne-end")
+            self.assertEqual(result.log_file.read_text(), "start-middle-end")
+            self.assertEqual(result.log_file.stat().st_mode & 0o077, 0)
+
+    def test_separate_arguments_stay_literal_and_nonfinite_wait_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            literal = "a b $(printf changed)"
+            self.assertEqual(main(["--log-dir", tmp, "--", "printf", "%s", literal]), 0)
+            self.assertEqual(out.getvalue(), literal)
+            with self.assertRaises(ValueError):
+                run_bash("true", timeout_seconds=float("nan"), log_dir=Path(tmp))
+
     def test_completed_command_returns_combined_output_and_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             result = run_bash(

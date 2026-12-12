@@ -125,7 +125,7 @@ def validate_skill(skill_dir: Path) -> list[str]:
 
     try:
         text = skill_file.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         return [f"{skill_file}: cannot read skill: {error}"]
 
     metadata, errors = _parse_frontmatter(text, skill_file)
@@ -155,13 +155,27 @@ def validate_skill(skill_dir: Path) -> list[str]:
 
 def check_repository(root: Path) -> tuple[list[str], int]:
     errors: list[str] = []
+    instructions = root / "AGENTS.md"
+    if not instructions.is_file():
+        return [f"{instructions}: missing or broken AGENTS.md"], 0
+    shared = instructions.resolve().parent
+    if (root / ".agents").resolve() != (shared / ".agents").resolve():
+        errors.append(f"{root}: .agents and AGENTS.md must resolve to the same shared checkout")
+    root = shared
+    for name in ("docs/execution-contract.md", "scripts/evaluate_efficiency.py"):
+        if not (root / name).is_file():
+            errors.append(f"{root / name}: missing shared reference")
     skills_root = root / ".agents" / "skills"
     if not skills_root.is_dir():
-        return [f"{skills_root}: shared skills directory is missing"], 0
+        return errors + [f"{skills_root}: shared skills directory is missing"], 0
 
-    skill_dirs = sorted(path for path in skills_root.iterdir() if path.is_dir())
+    skill_dirs = []
     for path in sorted(skills_root.iterdir()):
-        if path.is_file() and path.suffix.lower() == ".md":
+        if path.is_dir():
+            skill_dirs.append(path)
+        elif path.is_symlink() and not path.exists():
+            errors.append(f"{path}: broken skill symlink")
+        elif path.is_file() and path.suffix.lower() == ".md":
             errors.append(
                 f"{path}: put skills in named directories; root Markdown files are not portable skills"
             )
@@ -172,9 +186,7 @@ def check_repository(root: Path) -> tuple[list[str], int]:
 
     agents_path = root / "AGENTS.md"
     adapter_path = root / "docs" / "agent-tool-adapters.md"
-    if not agents_path.is_file():
-        errors.append(f"{agents_path}: shared AGENTS.md is missing")
-    elif ".agents/skills/<name>/SKILL.md" not in agents_path.read_text(
+    if ".agents/skills/<name>/SKILL.md" not in agents_path.read_text(
         encoding="utf-8"
     ):
         errors.append(
@@ -185,7 +197,7 @@ def check_repository(root: Path) -> tuple[list[str], int]:
         errors.append(f"{adapter_path}: adapter discovery guide is missing")
     else:
         rows = adapter_path.read_text(encoding="utf-8").splitlines()
-        for host in ("OpenCode", "Cursor", "Google Antigravity"):
+        for host in ("OpenCode", "Codex", "Cursor", "Google Antigravity"):
             row = next((line for line in rows if line.startswith(f"| {host} |")), "")
             if ".agents/skills/" not in row:
                 errors.append(
@@ -201,11 +213,15 @@ def main() -> int:
         "--root",
         type=Path,
         default=Path(__file__).resolve().parents[1],
-        help="repository root (defaults to the parent of scripts/)",
+        help="shared checkout or consuming project with AGENTS.md and .agents links",
     )
     args = parser.parse_args()
 
-    errors, skill_count = check_repository(args.root.resolve())
+    try:
+        errors, skill_count = check_repository(args.root.resolve())
+    except (OSError, RuntimeError, UnicodeError):
+        print("error: unreadable instructions, skill tree or shared links", file=sys.stderr)
+        return 1
     if errors:
         for error in errors:
             print(f"error: {error}", file=sys.stderr)

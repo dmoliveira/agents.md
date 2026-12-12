@@ -1,9 +1,9 @@
 # Agent Instructions
 
-Root `AGENTS.md` is canonical. Portable skills live in `.agents/skills/<name>/SKILL.md`.
+Resolve shared `docs/`, `scripts/` and `.agents/skills/<name>/SKILL.md` from the real `AGENTS.md` directory. Run project commands in the worktree.
 
-- Use one text execution tool (Bash or direct Python/TypeScript Code Mode) for file, search, and command work. Do not add separate file, search, todo, memory, or worker tools. `view_media` is the only optional modality tool.
-- Bash accepts `timeout` and `async`; on timeout, leave the process running and return its PID plus a local stdout/stderr log path. See `docs/execution-contract.md`.
-- Keep plans and checklists in ordinary Markdown in the worktree. Invoke the host's own CLI through Bash for needed subtasks; do not add a state database, workflow engine, or spawn wrapper.
-- Compare matched task runs with `scripts/evaluate_efficiency.py`; flag increased turns whenever accuracy is maintained.
-- Respect higher-priority instructions, user scope, secrets, existing work, and repository protections. Run relevant checks and report outcomes.
+- Use one text execution tool: Bash or Python/TypeScript Code Mode. Only `view_media` is optional. Batch independent work; read named files directly.
+- Bash: `timeout` or `async` detaches a running process with PID and local output log. See `docs/execution-contract.md`.
+- Work directly. Delegate only on request via the host CLI. Keep plans in worktree Markdown; no extra tools, state stores or orchestration.
+- Compare matched runs with `scripts/evaluate_efficiency.py`. Flag more turns at equal or better accuracy.
+- Respect instructions, scope, secrets, existing work and repo protections. Run relevant checks and report gaps.

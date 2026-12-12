@@ -17,7 +17,7 @@
 - `agent-browser.md`: user-operated browser authorization boundaries
 - `design-image-decision-guide.md`: CLI generation and screenshot inspection
 - `codex-image-cli.md`: non-interactive Image API usage
-- `runtime-slash-command-audit.md`: runtime-backed slash-command audit
+- `runtime-slash-command-audit.md`: read-only OpenCode V2 command audit
 
 ## Plans and skills
 

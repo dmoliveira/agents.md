@@ -32,6 +32,33 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_flags_token_growth_even_when_turn_count_is_flat(self) -> None:
+        report = compare_results({
+            "baseline": [row("a", prompt_tokens=100)],
+            "candidate": [row("a", prompt_tokens=140)],
+        })
+        self.assertEqual(report["flags"], [{"code": "token_regression", "token_delta": 40}])
+
+    def test_compares_runtime_tool_lists_and_elapsed_time(self) -> None:
+        report = compare_results({
+            "baseline": [dict(row("a"), elapsed_seconds=0.1, tools=["read"])],
+            "candidate": [dict(row("a"), elapsed_seconds=0.3, tool_calls=2)],
+        })
+        self.assertEqual(report["candidate"]["total_tool_calls"], 2)
+        self.assertEqual(report["baseline"]["total_elapsed_seconds"], 0.1)
+        self.assertEqual(report["tasks"]["a"]["delta"]["elapsed_seconds"], 0.2)
+        self.assertEqual(report["tasks"]["a"]["delta"]["tool_calls"], 1)
+        self.assertEqual([flag["code"] for flag in report["flags"]],
+                         ["latency_regression", "tool_call_regression"])
+        self.assertFalse(report["passed"])
+
+    def test_missing_invalid_or_conflicting_measurements_are_not_zeroes(self) -> None:
+        for extra in ({"elapsed_seconds": 0}, {"elapsed_seconds": float("nan")},
+                      {"tools": ["read"], "tool_calls": 2}, {"tool_calls": True},
+                      {"tools": "read"}, {"tool_calls": -1}):
+            with self.subTest(extra=extra), self.assertRaises((TypeError, ValueError)):
+                compare_results({"baseline": [row("a")], "candidate": [dict(row("a"), **extra)]})
+
     def test_summarizes_tokens_cost_and_weighted_cache_rate(self) -> None:
         report = compare_results(
             {
@@ -69,6 +96,63 @@ class EfficiencyEvaluationTests(unittest.TestCase):
             [flag["code"] for flag in report["flags"]], ["turn_count_regression"]
         )
 
+    def test_savings_cannot_hide_extra_turns_on_other_tasks(self) -> None:
+        for faster_turns in (1, 2):
+            with self.subTest(faster_turns=faster_turns):
+                report = compare_results({
+                    "baseline": [row("a", turns=5), row("b", turns=1), row("c", turns=1)],
+                    "candidate": [row("c", turns=3), row("b", turns=2), row("a", turns=faster_turns)],
+                })
+                self.assertFalse(report["passed"])
+                self.assertFalse(report["comparison"]["turns_increased"])
+                self.assertEqual(report["flags"], [
+                    {"code": "task_turn_regression", "turn_deltas": {"b": 1, "c": 2}}
+                ])
+
+    def test_partial_pricing_preserves_known_pairs_without_implying_a_total(self) -> None:
+        missing = row("b")
+        del missing["cost_usd"]
+        report = compare_results({
+            "baseline": [row("a", cost_usd=0), missing, row("c")],
+            "candidate": [dict(row("c"), cost_usd=None), row("a", cost_usd=0.02), row("b")],
+        })
+        self.assertTrue(report["passed"])
+        for arm in ("baseline", "candidate"):
+            self.assertEqual(report[arm]["priced_tasks"], 2)
+            self.assertIsNone(report[arm]["total_cost_usd"])
+        self.assertEqual(report["tasks"]["a"]["delta"]["total_cost_usd"], 0.02)
+        self.assertIsNone(report["tasks"]["b"]["baseline"]["total_cost_usd"])
+        self.assertIsNone(report["tasks"]["c"]["candidate"]["total_cost_usd"])
+        for task in ("b", "c"):
+            self.assertIsNone(report["tasks"][task]["delta"]["total_cost_usd"])
+
+    def test_zero_placeholder_mode_is_explicit_and_preserves_regression_exit(self) -> None:
+        data = {
+            "baseline": [row("a", cost_usd=0, turns=1), row("b", turns=3)],
+            "candidate": [dict(row("a", turns=2), cost_usd="0.00"), row("b", turns=1)],
+        }
+        self.assertEqual(compare_results(data)["candidate"]["total_cost_usd"], 0.01)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "runs.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = main(["--input", str(path), "--zero-cost-unknown"])
+        self.assertEqual(code, 1)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["flags"][0]["code"], "task_turn_regression")
+        self.assertIsNone(report["candidate"]["total_cost_usd"])
+        self.assertEqual(report["baseline"]["priced_tasks"], 1)
+        self.assertIsNone(report["tasks"]["a"]["delta"]["total_cost_usd"])
+        self.assertEqual(report["tasks"]["b"]["delta"]["total_cost_usd"], 0.0)
+
+    def test_invalid_costs_are_not_unavailable_prices(self) -> None:
+        for cost in (False, -1, "unknown", "NaN", "Infinity", "1e400"):
+            with self.subTest(cost=cost), self.assertRaises((ValueError, TypeError)):
+                compare_results({
+                    "baseline": [row("a")], "candidate": [dict(row("a"), cost_usd=cost)]
+                }, zero_cost_unknown=True)
+
     def test_flags_accuracy_loss_even_when_other_task_improves(self) -> None:
         report = compare_results(
             {
@@ -78,6 +162,7 @@ class EfficiencyEvaluationTests(unittest.TestCase):
         )
 
         self.assertFalse(report["passed"])
+        self.assertFalse(report["comparison"]["accuracy_maintained"])
         self.assertEqual(report["flags"][0]["code"], "accuracy_regression")
         self.assertEqual(report["flags"][0]["lost_tasks"], ["a"])
 

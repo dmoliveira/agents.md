@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -50,6 +52,7 @@ def _spawn(command: str, log_fd: int, cwd: Path | None) -> int:
 
 def _wait_for_exit(pid: int, timeout_seconds: float) -> int | None:
     deadline = time.monotonic() + timeout_seconds
+    delay = 0.001
     while True:
         finished_pid, status = os.waitpid(pid, os.WNOHANG)
         if finished_pid == pid:
@@ -57,7 +60,8 @@ def _wait_for_exit(pid: int, timeout_seconds: float) -> int | None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
-        time.sleep(min(0.02, remaining))
+        time.sleep(min(delay, remaining))
+        delay = min(0.02, delay * 2)
 
 
 def run_bash(
@@ -67,14 +71,17 @@ def run_bash(
     async_mode: bool = False,
     cwd: Path | None = None,
     log_dir: Path | None = None,
+    max_bytes: int | None = None,
 ) -> RunResult:
     """Run a non-interactive shell command, preserving timed-out processes."""
     if os.name != "posix":
         raise RuntimeError("the reference Bash runner requires a POSIX host")
     if not command.strip():
         raise ValueError("command must not be empty")
-    if timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be greater than zero")
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be finite and greater than zero")
+    if max_bytes is not None and max_bytes < 1:
+        raise ValueError("max_bytes must be positive")
 
     if log_dir is None:
         configured_log_dir = os.environ.get("AGENT_BASH_LOG_DIR")
@@ -83,29 +90,31 @@ def run_bash(
             if configured_log_dir
             else Path.home() / ".cache" / "agents-md" / "processes"
         )
-    log_dir.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     log_fd, log_name = tempfile.mkstemp(
         prefix="agent-bash-", suffix=".log", dir=log_dir
     )
     log_file = Path(log_name).resolve()
-    try:
-        process_id = _spawn(command, log_fd, cwd)
-    except OSError:
-        os.close(log_fd)
-        log_file.unlink(missing_ok=True)
-        raise
-    else:
-        os.close(log_fd)
+    with os.fdopen(log_fd, "rb") as log:
+        try:
+            process_id = _spawn(command, log_fd, cwd)
+        except OSError:
+            log_file.unlink(missing_ok=True)
+            raise
+        return_code = None if async_mode else _wait_for_exit(process_id, timeout_seconds)
+        if return_code is None:
+            return RunResult(log_file, True, process_id, None, "")
 
-    if async_mode:
-        return RunResult(log_file, True, process_id, None, "")
-
-    return_code = _wait_for_exit(process_id, timeout_seconds)
-    if return_code is None:
-        return RunResult(log_file, True, process_id, None, "")
-
-    output = log_file.read_text(encoding="utf-8", errors="replace")
+        size = os.fstat(log_fd).st_size
+        # Read from the original descriptor. Keep the private log for large results.
+        if max_bytes is not None and size > max_bytes:
+            head = max_bytes // 2
+            first = os.pread(log_fd, head, 0)
+            last = os.pread(log_fd, max_bytes - head, size - (max_bytes - head))
+            preview = first.decode(errors="replace") + "\n…\n" + last.decode(errors="replace")
+            return RunResult(log_file, False, None, return_code, preview)
+        output = os.pread(log_fd, size, 0).decode(errors="replace")
     log_file.unlink(missing_ok=True)
     return RunResult(None, False, None, return_code, output)
 
@@ -125,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
         help="detach immediately and return a PID and local log path",
     )
     parser.add_argument("--cwd", type=Path, help="working directory for the command")
+    parser.add_argument("--max-bytes", type=int, default=12000,
+                        help="preview bytes for completed commands; 0 returns full output")
     parser.add_argument(
         "--log-dir", type=Path, help="directory for local stdout/stderr logs"
     )
@@ -135,11 +146,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     command_parts = args.command[1:] if args.command[:1] == ["--"] else args.command
-    command = " ".join(command_parts).strip()
+    command = command_parts[0] if len(command_parts) == 1 else shlex.join(command_parts)
     if not command:
         parser.error("provide a shell command after --")
-    if args.timeout <= 0:
-        parser.error("--timeout must be greater than zero")
 
     try:
         result = run_bash(
@@ -148,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             async_mode=args.async_mode,
             cwd=args.cwd,
             log_dir=args.log_dir,
+            max_bytes=args.max_bytes or None,
         )
     except (OSError, RuntimeError, ValueError) as error:
         print(f"agent-bash: {error}", file=sys.stderr)
@@ -166,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     sys.stdout.write(result.output)
+    if result.log_file:
+        print(f"\nTruncated; full output: {result.log_file}", file=sys.stderr)
     return result.return_code if result.return_code is not None else 0
 
 

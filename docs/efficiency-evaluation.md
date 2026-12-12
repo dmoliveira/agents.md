@@ -72,4 +72,7 @@ not affect the regression checks.
 
 Exit codes: `0` no flagged regression, `1` regression, `2` invalid input.
 
-Compare like with like: same tasks, model/provider, and runtime settings. Treat token, cost, and cache changes as measured outcomes; do not claim an efficiency gain from prompt length alone.
+Keep tasks, models and settings fixed except for the change under test. When
+comparing delegation with direct work, count turns, tokens, calls and cost
+across the parent, workers and reviewers exactly once. Measure wall time
+end to end, including review. Judge savings from results, not prompt length.

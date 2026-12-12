@@ -31,4 +31,6 @@ The POSIX reference runner prints a JSON object with `status`, `pid`, and `log_f
 
 Keep plans and checklists in ordinary Markdown in the worktree when they need to survive a turn or handoff. Do not introduce a task database, memory store, state machine, or orchestration service.
 
-Only for explicitly requested delegation, invoke the installed agent's own CLI recursively through Bash. Keep host-specific syntax in the host adapter.
+Work directly by default. Only on explicit request, invoke the host CLI recursively through Bash. Give one worker an independent task, relevant paths and a success criterion. Ask for a short result, evidence and gaps.
+
+The parent verifies the result. For risky changes or unresolved questions, get one focused review from a stronger model. If the parent qualifies, review there. Otherwise send only the relevant diff, evidence and question.

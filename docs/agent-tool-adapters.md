@@ -37,7 +37,10 @@ a second discovery path. Host-specific commands stay in the host profile.
 
 Expose one text execution surface backed by Bash or direct Python/TypeScript Code Mode. It handles file access, search, edits, and commands, and accepts `timeout` plus `async` behavior as described in `docs/execution-contract.md`. Do not register separate file, search, todo, memory, or sub-agent tools. Add `view_media` only when images or screenshots cannot be safely represented as text.
 
-Use the host's native agent CLI through that execution surface only for requested
-delegation. Each host owns its own tool registration.
+For requested delegation via the host CLI, choose the latest available standard
+GPT Luna when updating the host profile. Avoid model lookups per task. For
+example, OpenCode can use `openai/gpt-6-luna` for scoped work and an existing
+`openai/gpt-6.3-astra` parent for focused review. If Luna is unavailable,
+use the host default.
 
 References: [Agent Skills](https://agentskills.io/specification), [OpenCode instructions](https://opencode.ai/docs/instructions/), [Codex skills](https://developers.openai.com/codex/skills/), [Cursor rules](https://docs.cursor.com/context/rules), [Antigravity rules](https://antigravity.google/docs/rules/).

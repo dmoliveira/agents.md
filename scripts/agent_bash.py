@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
-import shlex
+import select
 import sys
 import tempfile
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +52,31 @@ def _spawn(command: str, log_fd: int, cwd: Path | None) -> int:
 
 def _wait_for_exit(pid: int, timeout_seconds: float) -> int | None:
     deadline = time.monotonic() + timeout_seconds
+    # Wait for Bash itself, not EOF on a pipe that a grandchild can keep open.
+    # Always reap with waitpid: registration can race a fast exit, and a
+    # notification can arrive slightly before the exit status is available.
+    try:
+        if hasattr(os, "pidfd_open"):
+            fd = os.pidfd_open(pid)
+            try:
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                poller.poll(max(0, math.ceil((deadline - time.monotonic()) * 1000)))
+            finally:
+                os.close(fd)
+        elif hasattr(select, "kqueue") and hasattr(select, "KQ_NOTE_EXIT"):
+            with closing(select.kqueue()) as queue:
+                event = select.kevent(
+                    pid, filter=select.KQ_FILTER_PROC,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=select.KQ_NOTE_EXIT,
+                )
+                queue.control([event], 1, max(0, deadline - time.monotonic()))
+    except (OSError, OverflowError):
+        # Older kernels, sandbox restrictions or a timeout outside the native
+        # range: keep the original deadline and fall back to bounded polling.
+        pass
+
     delay = 0.001
     while True:
         finished_pid, status = os.waitpid(pid, os.WNOHANG)
@@ -146,7 +171,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     command_parts = args.command[1:] if args.command[:1] == ["--"] else args.command
-    command = command_parts[0] if len(command_parts) == 1 else shlex.join(command_parts)
+    if len(command_parts) == 1:
+        command = command_parts[0]
+    else:
+        import shlex
+
+        command = shlex.join(command_parts)
     if not command:
         parser.error("provide a shell command after --")
 
@@ -164,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if result.backgrounded:
+        import json
+
         print(
             json.dumps(
                 {

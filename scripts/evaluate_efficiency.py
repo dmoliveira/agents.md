@@ -151,7 +151,9 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def compare_results(data: Any, *, zero_cost_unknown: bool = False) -> dict[str, Any]:
+def compare_results(
+    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False
+) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("input must be a JSON object with baseline and candidate lists")
     baseline = _parse_runs(data.get("baseline"), "baseline", zero_cost_unknown=zero_cost_unknown)
@@ -166,23 +168,24 @@ def compare_results(data: Any, *, zero_cost_unknown: bool = False) -> dict[str, 
 
     baseline_summary = _summarize(baseline)
     candidate_summary = _summarize(candidate)
-    lost_tasks = sorted(
+    lost_tasks = [
         task_id
         for task_id in baseline
         if baseline[task_id]["passed"] and not candidate[task_id]["passed"]
-    )
+    ]
     accuracy_maintained = not lost_tasks
     turns_increased = candidate_summary["total_turns"] > baseline_summary["total_turns"]
     flags: list[dict[str, Any]] = []
-    if (
-        candidate_summary["passed_tasks"] < baseline_summary["passed_tasks"]
-        or lost_tasks
-    ):
+    if lost_tasks:
+        losses = (
+            {"lost_task_count": len(lost_tasks)}
+            if compact else {"lost_tasks": sorted(lost_tasks)}
+        )
         flags.append(
             {
                 "code": "accuracy_regression",
                 "message": "Candidate accuracy lost baseline coverage.",
-                "lost_tasks": lost_tasks,
+                **losses,
             }
         )
     if accuracy_maintained and turns_increased:
@@ -224,12 +227,15 @@ def compare_results(data: Any, *, zero_cost_unknown: bool = False) -> dict[str, 
 
     task_results: dict[str, Any] = {}
     hidden_increases = {}
-    for task_id in sorted(baseline):
-        baseline_task = _task_summary(baseline[task_id])
-        candidate_task = _task_summary(candidate[task_id])
-        turn_delta = candidate_task["turns"] - baseline_task["turns"]
+    task_ids = baseline if compact else sorted(baseline)
+    for task_id in task_ids:
+        turn_delta = candidate[task_id]["turns"] - baseline[task_id]["turns"]
         if accuracy_maintained and not turns_increased and turn_delta > 0:
             hidden_increases[task_id] = turn_delta
+        if compact:
+            continue
+        baseline_task = _task_summary(baseline[task_id])
+        candidate_task = _task_summary(candidate[task_id])
         baseline_cache_rate = baseline_task["prompt_cache_hit_rate"]
         candidate_cache_rate = candidate_task["prompt_cache_hit_rate"]
         baseline_cost = baseline[task_id]["cost_usd"]
@@ -261,12 +267,16 @@ def compare_results(data: Any, *, zero_cost_unknown: bool = False) -> dict[str, 
         }
 
     if hidden_increases:
-        flags.append({"code": "task_turn_regression", "turn_deltas": hidden_increases})
+        details = (
+            {"task_count": len(hidden_increases), "max_turn_delta": max(hidden_increases.values())}
+            if compact else {"turn_deltas": hidden_increases}
+        )
+        flags.append({"code": "task_turn_regression", **details})
 
     return {
         "baseline": baseline_summary,
         "candidate": candidate_summary,
-        "tasks": task_results,
+        **({} if compact else {"tasks": task_results}),
         "comparison": comparison,
         "flags": flags,
         "passed": not flags,
@@ -282,15 +292,22 @@ def main(argv: list[str] | None = None) -> int:
         "--zero-cost-unknown", action="store_true",
         help="treat zero costs in both runs as unavailable provider pricing",
     )
+    parser.add_argument(
+        "--compact", action="store_true",
+        help="show totals and regression counts without per-task results or IDs",
+    )
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
-        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown)
+        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact)
     except (OSError, OverflowError, TypeError, ValueError) as error:
         print(f"efficiency-eval: {error}", file=sys.stderr)
         return 2
 
-    print(json.dumps(report, indent=2, sort_keys=True))
+    if args.compact:
+        print(json.dumps(report, separators=(",", ":"), sort_keys=True))
+    else:
+        print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["passed"] else 1
 
 

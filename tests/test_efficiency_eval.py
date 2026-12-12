@@ -32,6 +32,31 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_compact_cli_keeps_regression_signals_without_identifying_tasks(self) -> None:
+        before = [row("saved", turns=5), row("extra", turns=1), row("other", turns=1)]
+        after = [row("extra", turns=3), row("other", turns=2), row("saved", turns=1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runs.json"
+            for passed, details in (
+                (True, {"code": "task_turn_regression", "task_count": 2, "max_turn_delta": 2}),
+                (False, {"code": "accuracy_regression", "lost_task_count": 1}),
+            ):
+                after[0]["passed"] = passed
+                data = {"baseline": before, "candidate": after}
+                path.write_text(json.dumps(data), encoding="utf-8")
+                output = io.StringIO()
+                with self.subTest(passed=passed), contextlib.redirect_stdout(output):
+                    self.assertEqual(main(["--input", str(path), "--compact"]), 1)
+                    compact = json.loads(output.getvalue())
+                    full = compare_results(data)
+                    for key in ("baseline", "candidate", "comparison", "passed"):
+                        self.assertEqual(compact[key], full[key])
+                    self.assertEqual(len(compact["flags"]), 1)
+                    for key, value in details.items():
+                        self.assertEqual(compact["flags"][0][key], value)
+                    self.assertNotIn("tasks", compact)
+                    self.assertNotIn('"extra"', output.getvalue())
+
     def test_flags_token_growth_even_when_turn_count_is_flat(self) -> None:
         report = compare_results({
             "baseline": [row("a", prompt_tokens=100)],

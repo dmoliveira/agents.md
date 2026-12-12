@@ -7,11 +7,22 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(os, "pidfd_open", create=True, side_effect=PermissionError),
+        ):
+            result = run_bash("printf fallback; exit 9", log_dir=Path(tmp))
+            self.assertEqual((result.output, result.return_code), ("fallback", 9))
+            self.assertFalse(result.backgrounded)
+            self.assertFalse(list(Path(tmp).iterdir()))
+
     def test_large_failure_keeps_private_full_log_and_bounded_head_tail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             result = run_bash("printf 'start-middle-end'; exit 3",

@@ -27,6 +27,10 @@ python3 scripts/agent_bash.py --async -- 'python3 -m http.server'
 
 The POSIX reference runner prints a JSON object with `status`, `pid`, and `log_file` when detached. Inspect the returned path with `tail` when needed. Logs default to `~/.cache/agents-md/processes`; set `AGENT_BASH_LOG_DIR` to choose another local directory. Other hosts can implement the same interface natively.
 
+For foreground commands the runner waits for Bash to exit using Linux
+process descriptors or macOS/BSD `kqueue` when available. Restricted and
+older hosts fall back to polling within the same timeout.
+
 ## Filesystem state and subtasks
 
 Keep plans and checklists in ordinary Markdown in the worktree when they need to survive a turn or handoff. Do not introduce a task database, memory store, state machine, or orchestration service.

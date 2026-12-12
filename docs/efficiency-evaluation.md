@@ -55,6 +55,12 @@ unpriced tasks, use explicit `0` and `null` without the flag.
 python3 scripts/evaluate_efficiency.py --input results.json
 ```
 
+Add `--compact` for a single-line summary without task IDs or per-task
+results. It keeps the same totals, pricing coverage, regression codes and
+exit status. Accuracy losses use `lost_task_count`; hidden turn increases
+use `task_count` and `max_turn_delta`. Rerun without the flag to locate
+the affected tasks. Both views support `--zero-cost-unknown`.
+
 The report compares accuracy, turns, tokens, dollar cost, weighted prompt-cache hit rate,
 and any measured time and tool counts. `priced_tasks` counts tasks with known
 prices in each run. `total_cost_usd` is `null` for an incompletely priced run, and a

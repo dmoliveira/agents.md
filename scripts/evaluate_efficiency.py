@@ -356,6 +356,62 @@ def compare_results(
     }
 
 
+def brief_report(report: dict[str, Any]) -> str:
+    """Format the compact verdict without reproducing task IDs or tool names."""
+    before, after = report["baseline"], report["candidate"]
+    comparison = report["comparison"]
+    count = before["task_count"]
+
+    def pair(key: str) -> str:
+        return f"{before[key]} -> {after[key]}"
+
+    def price(run: dict[str, Any]) -> str:
+        if run["total_cost_usd"] is not None:
+            return str(run["total_cost_usd"])
+        return f"unknown ({run['priced_tasks']}/{count} priced)"
+
+    def signal(item: dict[str, Any]) -> str:
+        code = item["code"]
+        if "lost_task_count" in item:
+            return f"{code} (lost {item['lost_task_count']})"
+        if "task_count" in item:
+            peak = next(value for key, value in item.items() if key.startswith("max_"))
+            return f"{code} ({item['task_count']}, max {peak:+})"
+        return code
+
+    status = "PASS" if report["passed"] else "FAIL"
+    summary = [
+        f"{status}: passed {before['passed_tasks']}/{count} -> {after['passed_tasks']}/{count}",
+        f"turns {pair('total_turns')}",
+    ]
+    for key, label in (("total_tool_calls", "calls"), ("total_elapsed_seconds", "seconds")):
+        if key in before:
+            summary.append(f"{label} {pair(key)}")
+    pricing = price(before)
+    if before["priced_tasks"] or after["priced_tasks"]:
+        pricing += f" -> {price(after)}"
+    summary.append(f"USD {pricing}")
+    lines = [
+        "; ".join(summary),
+        (f"Tokens: {pair('total_tokens')}; prompt {after['prompt_tokens'] - before['prompt_tokens']:+}; "
+         f"reads {after['cached_prompt_tokens'] - before['cached_prompt_tokens']:+}; "
+         f"uncached {pair('uncached_prompt_tokens')} ({comparison['uncached_prompt_token_delta']:+})"),
+    ]
+    if phases := comparison.get("prompt_delta_by_phase"):
+        lines.append("Delta (prompt/reads/uncached): " + "; ".join(
+            f"{name} {row['prompt_tokens']:+}/{row['cached_prompt_tokens']:+}/{row['uncached_prompt_tokens']:+}"
+            for name, row in phases.items()
+        ))
+    if increases := comparison.get("uncached_increases"):
+        lines.append("Uncached increases: " + "; ".join(
+            f"{name} {group['task_count']} (+{group['extra_tokens']})" for name, group in sorted(increases.items())
+        ))
+    for key in ("flags", "diagnostics"):
+        if report.get(key):
+            lines.append(key.capitalize() + ": " + "; ".join(map(signal, report[key])))
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -365,9 +421,14 @@ def main(argv: list[str] | None = None) -> int:
         "--zero-cost-unknown", action="store_true",
         help="treat zero costs in both runs as unavailable provider pricing",
     )
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--compact", action="store_true",
         help="show totals and regression counts without per-task results or IDs",
+    )
+    output.add_argument(
+        "--brief", action="store_true",
+        help="show a short text verdict with signed cache deltas and regression counts",
     )
     parser.add_argument(
         "--strict-tasks", action="store_true",
@@ -376,13 +437,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
-        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact,
+        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact or args.brief,
                                  strict_tasks=args.strict_tasks)
     except (OSError, OverflowError, TypeError, ValueError) as error:
-        print(f"efficiency-eval: {error}", file=sys.stderr)
+        # Detailed validation errors may include a task ID or a private path.
+        message = "invalid input; omit --brief for details" if args.brief else str(error)
+        print(f"efficiency-eval: {message}", file=sys.stderr)
         return 2
 
-    if args.compact:
+    if args.brief:
+        print(brief_report(report))
+    elif args.compact:
         print(json.dumps(report, separators=(",", ":"), sort_keys=True))
     else:
         print(json.dumps(report, indent=2, sort_keys=True))

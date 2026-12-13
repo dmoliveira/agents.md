@@ -32,6 +32,55 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_brief_explains_cache_delta_and_promotes_task_diagnostics_only_in_strict_mode(self) -> None:
+        def run(name, prompt, read):
+            return dict(row(name, turns=2, prompt_tokens=prompt, cached_prompt_tokens=read, cost_usd=0),
+                        initial_prompt_tokens=1261, initial_cached_prompt_tokens=0,
+                        elapsed_seconds=2.5, tools=["PRIVATE_COMMAND"])
+
+        data = {
+            "baseline": [run("PRIVATE_A", 2912, 1152), run("PRIVATE_B", 2912, 1152)],
+            "candidate": [run("PRIVATE_B", 2637, 1152), run("PRIVATE_A", 2637, 0)],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runs.json"
+            path.write_text(json.dumps(data))
+            for options, verdict, label in [([], 0, "Diagnostics"), (["--strict-tasks"], 1, "Flags")]:
+                output = io.StringIO()
+                with self.subTest(options=options), contextlib.redirect_stdout(output):
+                    self.assertEqual(main(["--brief", "--zero-cost-unknown", "--input", str(path), *options]), verdict)
+                text = output.getvalue()
+                self.assertIn("passed 2/2 -> 2/2; turns 4 -> 4; calls 2 -> 2; seconds 5.0 -> 5.0", text)
+                self.assertIn("USD unknown (0/2 priced)", text)
+                self.assertIn("prompt -550; reads -1152; uncached 3520 -> 4122 (+602)", text)
+                self.assertIn("initial +0/+0/+0; followup -550/-1152/+602", text)
+                self.assertIn("fewer_cache_reads 1 (+877)", text)
+                self.assertIn(f"{label}: task_uncached_prompt_regression (1, max +877)", text)
+                self.assertNotIn("PRIVATE", text)
+
+    def test_brief_preserves_lost_coverage_and_redacts_invalid_input(self) -> None:
+        data = {"baseline": [row("PRIVATE_A"), row("PRIVATE_B", passed=False)],
+                "candidate": [row("PRIVATE_A", passed=False), row("PRIVATE_B")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "PRIVATE_PATH.json"
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(["--brief", "--input", str(path)]), 1)
+            text = output.getvalue()
+            self.assertIn("FAIL: passed 1/2 -> 1/2", text)
+            self.assertIn("accuracy_regression (lost 1)", text)
+            self.assertIn("USD 0.02 -> 0.02", text)
+            for absent in ("PRIVATE", "seconds", "calls", "followup"):
+                self.assertNotIn(absent, text)
+            data["candidate"][0]["turns"] = -1
+            path.write_text(json.dumps(data))
+            for file in (path, path.with_suffix(".missing")):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error):
+                    self.assertEqual(main(["--brief", "--input", str(file)]), 2)
+                self.assertNotIn("PRIVATE", error.getvalue())
+
     def test_separates_initial_and_followup_cache_deltas_without_changing_flags(self) -> None:
         data = {
             "baseline": [row("traceback", prompt_tokens=3705, cached_prompt_tokens=1152),

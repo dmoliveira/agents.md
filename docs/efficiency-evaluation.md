@@ -60,13 +60,24 @@ unpriced tasks, use explicit `0` and `null` without the flag.
 ```bash
 python3 scripts/evaluate_efficiency.py --input results.json
 python3 scripts/evaluate_efficiency.py --strict-tasks --compact --input results.json
+python3 scripts/evaluate_efficiency.py --strict-tasks --brief --input results.json
 ```
 
 Add `--compact` for a single-line summary without task IDs or per-task
 results. It keeps the same totals, pricing coverage, regression codes and
 exit status. Accuracy losses use `lost_task_count`; individual increases
 use `task_count` and a maximum (e.g. `max_turn_delta`). Rerun without `--compact` to locate
-the affected tasks. Both views support `--zero-cost-unknown`.
+the affected tasks. All views support `--zero-cost-unknown`.
+
+Use `--brief` instead of `--compact` for a short text verdict. `A -> B`
+means baseline to candidate; signed numbers are candidate minus baseline.
+The phase line, when measured, lists changes in prompt tokens, cache reads
+and uncached input in that order. For example, `followup -550/-1152/+602`
+means shorter prompts but 1,152 fewer reads, adding 602 uncached tokens.
+`Uncached increases` groups only tasks that got worse. `Flags` fail the
+comparison; `Diagnostics` do not. The verdict uses the same rules and exit
+codes as JSON. Task IDs, tool names and input error details are omitted;
+use the default report locally to investigate.
 
 The report compares accuracy, turns, tokens, dollar cost, weighted prompt-cache hit rate,
 and any measured time and tool counts. `priced_tasks` counts tasks with known

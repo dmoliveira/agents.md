@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +15,184 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_select_one_failure_across_real_unittest_reports_without_rerunning(self) -> None:
+        class Broken(unittest.TestCase):
+            def test_rows(self):
+                """Check each row."""
+                for row in ("first", "second"):
+                    with self.subTest(row=row):
+                        self.fail(f"incorrect {row} value")
+
+            def test_reader(self):
+                raise ValueError("reader stopped")
+
+        log = io.StringIO()
+        runner = unittest.TextTestRunner(stream=log)
+        log.write("error: fixture noise " + "x" * 1400 + "\n")
+        runner.run(Broken("test_rows"))
+        runner.run(Broken("test_reader"))
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            saved = Path(tmp) / "failed.log"
+            data = log.getvalue().replace("\n", "\r\n").encode()
+            saved.write_bytes(data)
+            args = ["--from-log", str(saved), "--max-bytes", "900"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--view", "checks"]), 0)
+            preview = out.getvalue()
+            self.assertIn("#2 FAIL: test_rows", preview)
+            self.assertIn("#3 ERROR: test_reader", preview)
+            self.assertIn("ValueError: reader stopped", preview)
+            self.assertLessEqual(len(preview.encode()), 900)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--failure", "2"]), 0)
+            detail = out.getvalue()
+            self.assertIn("#2/3 FAIL: test_rows", detail)
+            self.assertIn("incorrect second value", detail)
+            self.assertIn("Check each row.", detail)
+            self.assertNotIn("incorrect first value", detail)
+            self.assertNotIn("reader stopped", detail)
+            self.assertNotIn("fixture noise", detail)
+            self.assertEqual(saved.read_bytes(), data)
+            self.assertEqual(list(saved.parent.iterdir()), [saved])
+            spawn.assert_not_called()
+
+    def test_failure_selection_fails_closed_and_obeys_byte_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            log = Path(tmp) / "log"
+            args = ["--from-log", str(log), "--failure", "1"]
+            for bad in (["--failure", "1", "--", "false"], [*args, "--failure", "0"],
+                        [*args, "--view", "json"], [*args, "--since-log", str(log)], [*args, "--", "false"]):
+                with self.assertRaises(SystemExit):
+                    main(bad)
+            partial = "=" * 70 + "\nFAIL: test_one\n" + "-" * 70 + "\n" + "é" * 200 + "\nAssertionError: end\n"
+            full = partial + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n"
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                for text in (partial, "PRIVATE\nFAIL: test_one\n", full + "x" * (4 * 1024 * 1024)):
+                    log.write_text(text)
+                    self.assertEqual(main(args), 2)
+                log.write_text(full)
+                self.assertEqual(main([*args, "--failure", "2"]), 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(main([*args, "--max-bytes", "96"]), 0)
+            self.assertIn("#1/1 FAIL: test_one", out.getvalue())
+            self.assertIn("AssertionError: end", out.getvalue())
+            self.assertLessEqual(len(out.getvalue().encode()), 96)
+
+    def test_check_details_survive_fixture_noise_and_compare_item_by_item(self) -> None:
+        from scripts.output_views import format_view
+
+        noise = "".join(f"error: expected failure in test fixture {i}\n" for i in range(200))
+        check = "reachability: FAIL\n- unreachable script: scripts/orphan.py\n"
+        assertion = (
+            '  File "tests/test_make.py", line 72, in test_targets\n'
+            "AssertionError: Items in the first set but not the second:\n'old'\n"
+            "Items in the second set but not the first:\n'new'\n"
+        )
+        data = (noise + check + "other text\n- unrelated\n" + assertion + "\n'not an item'\n").encode()
+        preview = format_view(data, "checks", 480, fields=[])
+        self.assertIn("reachability: FAIL\n- unreachable script: scripts/orphan.py", preview)
+        self.assertIn("tests/test_make.py:72", preview)
+        self.assertIn("'new'", preview)
+        full = format_view(data, "checks", len(data), fields=[])
+        self.assertNotIn("unrelated", full)
+        self.assertNotIn("not an item", full)
+        newer = data.replace(b"'new'", b"'new'\n'lean-refresh'").replace(b"orphan.py", b"added.py")
+        delta = format_view(newer, "checks", 200, fields=[], previous=data)
+        self.assertIn("2 new; 1 absent", delta)
+        self.assertIn("scripts/added.py", delta)
+        self.assertIn("'lean-refresh'", delta)
+        self.assertNotIn("'old'", delta)
+
+    def test_replay_prioritizes_traceback_cause_and_compiler_error_over_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            log = directory / "validation.log"
+            warnings = "".join(f"warning: check {i} failed\n" for i in range(400))
+            traceback = (
+                'Traceback (most recent call last):\n  File "test_decode.py", line 12, in test\n'
+                '    decode(data)\n  File "codec.py", line 74, in decode\n'
+                '    raise ValueError("bad tag")\nValueError: bad tag\n'
+            )
+            original = warnings + traceback + "src/decode.c:93: error: missing header\n" + warnings + "1 failed\n"
+            log.write_text(original)
+            args = ["--from-log", str(log), "--view", "checks", "--max-bytes", "240"]
+            with contextlib.redirect_stdout(io.StringIO()) as out, patch("scripts.agent_bash._spawn") as spawn:
+                self.assertEqual(main(args), 0)
+                spawn.assert_not_called()
+            text = out.getvalue()
+            self.assertIn("ValueError: bad tag | codec.py:74", text)
+            self.assertIn("src/decode.c:93: error: missing header", text)
+            self.assertIn("1 failed", text)
+            self.assertLessEqual(len(text.encode()), 240)
+            self.assertEqual(list(directory.iterdir()), [log])
+            self.assertEqual(log.read_text(), original)
+            previous = directory / "old.log"
+            previous.write_text(warnings * 2 + traceback)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--since-log", str(previous)]), 0)
+            self.assertIn("1 new; 0 absent", out.getvalue())
+            self.assertNotIn("bad tag", out.getvalue())
+
+    def test_replay_never_runs_trailing_commands_or_dumps_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            log = Path(tmp) / "report.json"
+            log.write_bytes(b"PRIVATE" + b"x" * (4 * 1024 * 1024))
+            args = ["--from-log", str(log), "--view", "json"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(args), 0)
+            self.assertIn("scan limit", out.getvalue())
+            self.assertNotIn("PRIVATE", out.getvalue())
+            for extra in (["--", "touch", str(log.parent / "unexpected")], ["--view", "auto"], ["--max-bytes", "0"]):
+                with self.assertRaises(SystemExit):
+                    main([*args, *extra])
+            self.assertFalse((log.parent / "unexpected").exists())
+            link = log.with_name("link")
+            link.symlink_to(log)
+            self.assertEqual(main(["--from-log", str(link)]), 2)
+
+    def test_filtered_cli_retains_failure_in_middle_and_original_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"),
+                   "--log-dir", tmp, "--view", "checks", "--max-bytes", "120"]
+            source = "print('working\\n'*400);print('src/foo.py:9: error: bad');print('ok\\n'*500);exit(4)"
+            result = subprocess.run([*cli, "--", sys.executable, "-c", source],
+                                    capture_output=True, timeout=5, check=False)
+            self.assertEqual(result.returncode, 4)
+            self.assertIn(b"src/foo.py:9", result.stdout)
+            self.assertLessEqual(len(result.stdout), 120)
+            log, = Path(tmp).glob("*.log")
+            self.assertIn(str(log.resolve()).encode(), result.stderr)
+            self.assertEqual(log.read_bytes().count(b"working"), 400)
+            self.assertFalse(log.stat().st_mode & 0o077)
+            compared = subprocess.check_output(
+                [*cli, "--since-log", str(log), "--", "printf",
+                 "src/foo.py:9: error: bad\\nFAIL test_two\\n"], stderr=subprocess.PIPE, timeout=5)
+            self.assertIn(b"FAIL test_two", compared)
+            self.assertNotIn(b"src/foo.py", compared)
+
+    def test_json_projection_never_falls_back_to_raw_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for payload in ('{"items":[{"name":"ok","private":"HIDE"}]}', 'HIDE invalid'):
+                result = run_bash(f"printf '%s' '{payload}'", view="json", fields=["name"],
+                                  max_bytes=100, log_dir=Path(tmp))
+                self.assertNotIn("HIDE", result.output)
+                self.assertIn("ok" if payload.startswith("{") else "Invalid", result.output)
+                self.assertEqual(result.log_file.read_text(), payload)
+
+    def test_diff_and_matches_reveal_later_files_without_full_early_results(self) -> None:
+        from scripts.output_views import choose_view, format_view
+        self.assertEqual(choose_view(["git diff && make"]), "raw")
+        self.assertEqual(choose_view(["git", "diff", "--", "a b"]), "diff")
+        self.assertEqual(choose_view(["git", "--no-pager", "--no-optional-locks", "diff", "--", "."]), "diff")
+        self.assertEqual(choose_view(["python3.12", "-B", "-m", "unittest", "discover"]), "checks")
+        self.assertEqual(choose_view(["python3", "-c", "print('ok')", "-m", "unittest"]), "raw")
+        diff = b"diff --git a/a b/a\n@@ -1 +1 @@\n-old\n" + b"+row\n" * 100 + b"diff --git a/b b/b\n@@ -1 +1 @@\n+bug\n"
+        self.assertIn("+bug", format_view(diff, "diff", 125, fields=[]))
+        hits = b"a:2:match\n" * 100 + b"b:3:other\n"
+        result = format_view(hits, "matches", 100, fields=[])
+        self.assertIn("101 matches in 2 files", result)
+        self.assertIn("3:other", result)
+
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -26,11 +206,20 @@ class AgentBashTests(unittest.TestCase):
     def test_large_failure_keeps_private_full_log_and_bounded_head_tail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             result = run_bash("printf 'start-middle-end'; exit 3",
-                              log_dir=Path(temporary), max_bytes=10)
+                              log_dir=Path(temporary), max_bytes=15)
             self.assertEqual(result.return_code, 3)
             self.assertEqual(result.output, "start\n…\ne-end")
             self.assertEqual(result.log_file.read_text(), "start-middle-end")
             self.assertEqual(result.log_file.stat().st_mode & 0o077, 0)
+
+    def test_raw_budget_includes_marker_and_replacement_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "binary"
+            log.write_bytes(b"\xff" * 5 + "🙂".encode() * 3 + b"\xff")
+            for budget in (1, 6, 7, 12, 20):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(["--from-log", str(log), "--max-bytes", str(budget)]), 0)
+                self.assertLessEqual(len(out.getvalue().encode()), budget)
 
     def test_separate_arguments_stay_literal_and_nonfinite_wait_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:

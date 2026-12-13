@@ -11,6 +11,16 @@ from pathlib import Path
 from typing import Any
 
 OPTIONAL_METRICS = ("elapsed_seconds", "tool_calls")
+INITIAL_COUNTS = ("initial_prompt_tokens", "initial_cached_prompt_tokens")
+# Task field -> (delta label, regression code). Cache reads can vary even
+# between identical requests, so compare absolute non-read input, not hit rate.
+TASK_METRICS = {
+    "turns": ("turn", "task_turn_regression"),
+    "total_tokens": ("token", "task_token_regression"),
+    "uncached_prompt_tokens": ("uncached_prompt_token", "task_uncached_prompt_regression"),
+    "elapsed_seconds": ("elapsed_seconds", "task_latency_regression"),
+    "tool_calls": ("tool_call", "task_tool_call_regression"),
+}
 
 
 def _non_negative_int(value: Any, field: str, task_id: str) -> int:
@@ -86,9 +96,17 @@ def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, 
             "turns": turns,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
             "cached_prompt_tokens": cached_prompt_tokens,
             "cost_usd": None if zero_cost_unknown and cost == 0 else cost,
         }
+        if any(key in row for key in INITIAL_COUNTS):
+            first, reads = (_non_negative_int(row.get(key), key, task_id) for key in INITIAL_COUNTS)
+            later, later_reads = prompt_tokens - first, cached_prompt_tokens - reads
+            if reads > first or not 0 <= later_reads <= later or (turns == 1 and later):
+                raise ValueError(f"{task_id}: initial request counts disagree with prompt totals")
+            parsed[task_id].update(initial_prompt_tokens=first, initial_cached_prompt_tokens=reads)
         if "elapsed_seconds" in row:
             seconds = row["elapsed_seconds"]
             if type(seconds) not in (float, int) or seconds < 0 or not math.isfinite(seconds):
@@ -128,6 +146,7 @@ def _summarize(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "priced_tasks": len(costs),
         "total_cost_usd": float(sum(costs)) if len(costs) == task_count else None,
         "cached_prompt_tokens": cached_prompt_tokens,
+        "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
         ),
@@ -139,11 +158,10 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
     cached_prompt_tokens = row["cached_prompt_tokens"]
     return {
         "passed": row["passed"],
-        "turns": row["turns"],
-        **{key: row[key] for key in OPTIONAL_METRICS if key in row},
+        **{key: row[key] for key in TASK_METRICS if key in row},
         "prompt_tokens": prompt_tokens,
+        "cached_prompt_tokens": cached_prompt_tokens,
         "completion_tokens": row["completion_tokens"],
-        "total_tokens": prompt_tokens + row["completion_tokens"],
         "total_cost_usd": float(row["cost_usd"]) if row["cost_usd"] is not None else None,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
@@ -151,8 +169,19 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _phase_deltas(before: dict, after: dict) -> dict[str, dict[str, int]]:
+    """Partition the existing input delta, including writes in uncached input."""
+    initial = {
+        key: after[f"initial_{key}"] - before[f"initial_{key}"]
+        for key in ("prompt_tokens", "cached_prompt_tokens")
+    }
+    initial["uncached_prompt_tokens"] = initial["prompt_tokens"] - initial["cached_prompt_tokens"]
+    followup = {key: after[key] - before[key] - delta for key, delta in initial.items()}
+    return {"initial": initial, "followup": followup}
+
+
 def compare_results(
-    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False
+    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False, strict_tasks: bool = False
 ) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("input must be a JSON object with baseline and candidate lists")
@@ -208,7 +237,18 @@ def compare_results(
         "accuracy_maintained": accuracy_maintained,
         "turns_increased": turns_increased,
         "tokens_increased": token_delta > 0,
+        "uncached_prompt_token_delta": (
+            candidate_summary["uncached_prompt_tokens"] - baseline_summary["uncached_prompt_tokens"]
+        ),
     }
+    phases = any("initial_prompt_tokens" in row for run in (baseline, candidate) for row in run.values())
+    if phases:
+        for run, summary in ((baseline, baseline_summary), (candidate, candidate_summary)):
+            if not all("initial_prompt_tokens" in row for row in run.values()):
+                raise ValueError("initial request counts must be measured on every task in both runs")
+            for key in INITIAL_COUNTS:
+                summary[key] = sum(row[key] for row in run.values())
+        comparison["prompt_delta_by_phase"] = _phase_deltas(baseline_summary, candidate_summary)
     for metric in OPTIONAL_METRICS:
         if not any(metric in row for run in (baseline, candidate) for row in run.values()):
             continue
@@ -225,13 +265,42 @@ def compare_results(
                 f"{metric}_delta": delta,
             })
 
+    # Avoid duplicating aggregate flags. Non-read input has no aggregate
+    # flag, so always expose individual increases regardless of the sum.
+    monitored = {
+        "turns": not turns_increased,
+        "total_tokens": token_delta <= 0,
+        "uncached_prompt_tokens": True,
+        **{key: comparison.get(f"{key}_increased") is False for key in OPTIONAL_METRICS},
+    }
+    increases: dict[str, dict[str, int | float]] = {
+        key: {} for key, enabled in monitored.items() if enabled and accuracy_maintained
+    }
     task_results: dict[str, Any] = {}
-    hidden_increases = {}
+    uncached_increases: dict[str, dict[str, int]] = {}
     task_ids = baseline if compact else sorted(baseline)
     for task_id in task_ids:
-        turn_delta = candidate[task_id]["turns"] - baseline[task_id]["turns"]
-        if accuracy_maintained and not turns_increased and turn_delta > 0:
-            hidden_increases[task_id] = turn_delta
+        deltas = {
+            key: round(candidate[task_id][key] - baseline[task_id][key], 9)
+            for key in TASK_METRICS if key in baseline[task_id]
+        }
+        # Uncached delta = prompt delta - cache-read delta. Group only increases
+        # so savings on other tasks cannot obscure the direction of either term.
+        for key in ("prompt_tokens", "cached_prompt_tokens"):
+            deltas[key] = candidate[task_id][key] - baseline[task_id][key]
+        if accuracy_maintained and deltas["uncached_prompt_tokens"] > 0:
+            if deltas["prompt_tokens"] <= 0:
+                source = "fewer_cache_reads"
+            elif deltas["cached_prompt_tokens"] >= 0:
+                source = "prompt_growth"
+            else:
+                source = "both"
+            group = uncached_increases.setdefault(source, {"task_count": 0, "extra_tokens": 0})
+            group["task_count"] += 1
+            group["extra_tokens"] += deltas["uncached_prompt_tokens"]
+        for key, higher in increases.items():
+            if deltas[key] > 0:
+                higher[task_id] = deltas[key]
         if compact:
             continue
         baseline_task = _task_summary(baseline[task_id])
@@ -244,14 +313,7 @@ def compare_results(
             "baseline": baseline_task,
             "candidate": candidate_task,
             "delta": {
-                **{
-                    key: round(candidate_task[key] - baseline_task[key], 9)
-                    for key in OPTIONAL_METRICS if key in baseline_task
-                },
-                "turns": turn_delta,
-                "total_tokens": (
-                    candidate_task["total_tokens"] - baseline_task["total_tokens"]
-                ),
+                **deltas,
                 "total_cost_usd": (
                     round(float(candidate_cost - baseline_cost), 8)
                     if baseline_cost is not None and candidate_cost is not None
@@ -266,12 +328,22 @@ def compare_results(
             },
         }
 
-    if hidden_increases:
+        if phases:
+            task_results[task_id]["delta"]["prompt_by_phase"] = _phase_deltas(baseline[task_id], candidate[task_id])
+
+    if uncached_increases:
+        comparison["uncached_increases"] = uncached_increases
+    diagnostics = []
+    for key, higher in increases.items():
+        if not higher:
+            continue
+        label, code = TASK_METRICS[key]
         details = (
-            {"task_count": len(hidden_increases), "max_turn_delta": max(hidden_increases.values())}
-            if compact else {"turn_deltas": hidden_increases}
+            {"task_count": len(higher), f"max_{label}_delta": max(higher.values())}
+            if compact else {f"{label}_deltas": higher}
         )
-        flags.append({"code": "task_turn_regression", **details})
+        destination = flags if strict_tasks or key == "turns" else diagnostics
+        destination.append({"code": code, **details})
 
     return {
         "baseline": baseline_summary,
@@ -279,6 +351,7 @@ def compare_results(
         **({} if compact else {"tasks": task_results}),
         "comparison": comparison,
         "flags": flags,
+        **({"diagnostics": diagnostics} if diagnostics else {}),
         "passed": not flags,
     }
 
@@ -296,10 +369,15 @@ def main(argv: list[str] | None = None) -> int:
         "--compact", action="store_true",
         help="show totals and regression counts without per-task results or IDs",
     )
+    parser.add_argument(
+        "--strict-tasks", action="store_true",
+        help="fail on per-task increases in tokens, uncached input, elapsed time or tool calls",
+    )
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
-        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact)
+        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact,
+                                 strict_tasks=args.strict_tasks)
     except (OSError, OverflowError, TypeError, ValueError) as error:
         print(f"efficiency-eval: {error}", file=sys.stderr)
         return 2

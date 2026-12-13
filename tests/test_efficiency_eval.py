@@ -32,6 +32,49 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_separates_initial_and_followup_cache_deltas_without_changing_flags(self) -> None:
+        data = {
+            "baseline": [row("traceback", prompt_tokens=3705, cached_prompt_tokens=1152),
+                         row("startup", prompt_tokens=200, cached_prompt_tokens=80)],
+            "candidate": [row("startup", prompt_tokens=160, cached_prompt_tokens=70),
+                          row("traceback", prompt_tokens=2720, cached_prompt_tokens=0)],
+        }
+        original = compare_results(data, strict_tasks=True)
+        for side in data.values():
+            for item in side:
+                if item["task_id"] == "traceback":
+                    item.update(initial_prompt_tokens=1261, initial_cached_prompt_tokens=0)
+                else:
+                    item.update(initial_prompt_tokens=item["prompt_tokens"] - 60,
+                                initial_cached_prompt_tokens=item["cached_prompt_tokens"] - 30)
+        full = compare_results(data, strict_tasks=True)
+        compact = compare_results(data, compact=True, strict_tasks=True)
+        self.assertEqual(full["flags"], original["flags"])
+        self.assertFalse(compact["passed"])
+        self.assertNotIn("traceback", json.dumps(compact))
+        phases = compact["comparison"]["prompt_delta_by_phase"]
+        self.assertEqual(phases, full["comparison"]["prompt_delta_by_phase"])
+        self.assertEqual(phases["initial"], {
+            "prompt_tokens": -40, "cached_prompt_tokens": -10, "uncached_prompt_tokens": -30,
+        })
+        self.assertEqual(phases["followup"], {
+            "prompt_tokens": -985, "cached_prompt_tokens": -1152, "uncached_prompt_tokens": 167,
+        })
+        self.assertEqual(full["tasks"]["traceback"]["delta"]["prompt_by_phase"]["initial"]["prompt_tokens"], 0)
+        for key in phases["initial"]:
+            self.assertEqual(phases["initial"][key] + phases["followup"][key],
+                             original["candidate"][key] - original["baseline"][key])
+
+    def test_rejects_partial_or_impossible_initial_prompt_counts(self) -> None:
+        good = dict(row("a"), initial_prompt_tokens=40, initial_cached_prompt_tokens=20)
+        for bad in (
+            row("a"), dict(row("a"), initial_prompt_tokens=40), dict(good, initial_prompt_tokens=True),
+            dict(good, initial_cached_prompt_tokens=41), dict(good, initial_prompt_tokens=99),
+            dict(good, initial_prompt_tokens=80, initial_cached_prompt_tokens=60), dict(good, turns=1),
+        ):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                compare_results({"baseline": [good], "candidate": [bad]})
+
     def test_compact_cli_keeps_regression_signals_without_identifying_tasks(self) -> None:
         before = [row("saved", turns=5), row("extra", turns=1), row("other", turns=1)]
         after = [row("extra", turns=3), row("other", turns=2), row("saved", turns=1)]

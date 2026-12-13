@@ -44,6 +44,12 @@ as `tool_calls` or a `tools` array of names (one per call, including repeats).
 Provide each of these fields for every task in both runs or omit it throughout.
 The report omits tool names.
 
+To separate startup from follow-up requests, include `initial_prompt_tokens`
+and `initial_cached_prompt_tokens` for every task in both runs. Count the
+first model request of each session, summing the parent and each worker
+once for a multi-session task. These counts are **part of** the existing
+totals. Single-turn tasks have no follow-up input.
+
 For unavailable pricing, omit `cost_usd` or use `null`. A measured `0` counts
 as priced. If an exporter uses zero as a placeholder, pass `--zero-cost-unknown`
 to treat all zero prices in both runs as unknown. For data mixing free and
@@ -73,6 +79,14 @@ Include cache reads and writes in `prompt_tokens` and **only reads** in
 writes. `comparison.uncached_prompt_token_delta` is candidate minus baseline.
 Inspect this alongside hit rate: a larger prompt can increase both the hit
 rate and uncached input. A lower hit rate alone never fails a comparison.
+
+When initial counts are present, `comparison.prompt_delta_by_phase` splits
+each candidate-minus-baseline change into `initial` and `followup` for
+prompt tokens, cache reads and uncached input. Inspect
+`tasks.<id>.delta.prompt_by_phase` in a full report for individual tasks.
+For example, a follow-up with 985 fewer prompt tokens but 1,152 fewer
+cache reads adds 167 uncached tokens even if startup was identical.
+The split does not change regression thresholds or exit status.
 
 When coverage is preserved, `comparison.uncached_increases` groups only
 tasks with more uncached input, even if the overall total dropped. Each

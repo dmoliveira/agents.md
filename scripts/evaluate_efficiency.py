@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 OPTIONAL_METRICS = ("elapsed_seconds", "tool_calls")
+INITIAL_COUNTS = ("initial_prompt_tokens", "initial_cached_prompt_tokens")
 # Task field -> (delta label, regression code). Cache reads can vary even
 # between identical requests, so compare absolute non-read input, not hit rate.
 TASK_METRICS = {
@@ -100,6 +101,12 @@ def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, 
             "cached_prompt_tokens": cached_prompt_tokens,
             "cost_usd": None if zero_cost_unknown and cost == 0 else cost,
         }
+        if any(key in row for key in INITIAL_COUNTS):
+            first, reads = (_non_negative_int(row.get(key), key, task_id) for key in INITIAL_COUNTS)
+            later, later_reads = prompt_tokens - first, cached_prompt_tokens - reads
+            if reads > first or not 0 <= later_reads <= later or (turns == 1 and later):
+                raise ValueError(f"{task_id}: initial request counts disagree with prompt totals")
+            parsed[task_id].update(initial_prompt_tokens=first, initial_cached_prompt_tokens=reads)
         if "elapsed_seconds" in row:
             seconds = row["elapsed_seconds"]
             if type(seconds) not in (float, int) or seconds < 0 or not math.isfinite(seconds):
@@ -160,6 +167,17 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
         ),
     }
+
+
+def _phase_deltas(before: dict, after: dict) -> dict[str, dict[str, int]]:
+    """Partition the existing input delta, including writes in uncached input."""
+    initial = {
+        key: after[f"initial_{key}"] - before[f"initial_{key}"]
+        for key in ("prompt_tokens", "cached_prompt_tokens")
+    }
+    initial["uncached_prompt_tokens"] = initial["prompt_tokens"] - initial["cached_prompt_tokens"]
+    followup = {key: after[key] - before[key] - delta for key, delta in initial.items()}
+    return {"initial": initial, "followup": followup}
 
 
 def compare_results(
@@ -223,6 +241,14 @@ def compare_results(
             candidate_summary["uncached_prompt_tokens"] - baseline_summary["uncached_prompt_tokens"]
         ),
     }
+    phases = any("initial_prompt_tokens" in row for run in (baseline, candidate) for row in run.values())
+    if phases:
+        for run, summary in ((baseline, baseline_summary), (candidate, candidate_summary)):
+            if not all("initial_prompt_tokens" in row for row in run.values()):
+                raise ValueError("initial request counts must be measured on every task in both runs")
+            for key in INITIAL_COUNTS:
+                summary[key] = sum(row[key] for row in run.values())
+        comparison["prompt_delta_by_phase"] = _phase_deltas(baseline_summary, candidate_summary)
     for metric in OPTIONAL_METRICS:
         if not any(metric in row for run in (baseline, candidate) for row in run.values()):
             continue
@@ -301,6 +327,9 @@ def compare_results(
                 ),
             },
         }
+
+        if phases:
+            task_results[task_id]["delta"]["prompt_by_phase"] = _phase_deltas(baseline[task_id], candidate[task_id])
 
     if uncached_increases:
         comparison["uncached_increases"] = uncached_increases

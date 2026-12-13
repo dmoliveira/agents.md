@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +15,46 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_filtered_cli_retains_failure_in_middle_and_original_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"),
+                   "--log-dir", tmp, "--view", "checks", "--max-bytes", "120"]
+            source = "print('working\\n'*400);print('src/foo.py:9: error: bad');print('ok\\n'*500);exit(4)"
+            result = subprocess.run([*cli, "--", sys.executable, "-c", source],
+                                    capture_output=True, timeout=5, check=False)
+            self.assertEqual(result.returncode, 4)
+            self.assertIn(b"src/foo.py:9", result.stdout)
+            self.assertLessEqual(len(result.stdout), 120)
+            log, = Path(tmp).glob("*.log")
+            self.assertIn(str(log.resolve()).encode(), result.stderr)
+            self.assertEqual(log.read_bytes().count(b"working"), 400)
+            self.assertFalse(log.stat().st_mode & 0o077)
+            compared = subprocess.check_output(
+                [*cli, "--since-log", str(log), "--", "printf",
+                 "src/foo.py:9: error: bad\\nFAIL test_two\\n"], stderr=subprocess.PIPE, timeout=5)
+            self.assertIn(b"FAIL test_two", compared)
+            self.assertNotIn(b"src/foo.py", compared)
+
+    def test_json_projection_never_falls_back_to_raw_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for payload in ('{"items":[{"name":"ok","private":"HIDE"}]}', 'HIDE invalid'):
+                result = run_bash(f"printf '%s' '{payload}'", view="json", fields=["name"],
+                                  max_bytes=100, log_dir=Path(tmp))
+                self.assertNotIn("HIDE", result.output)
+                self.assertIn("ok" if payload.startswith("{") else "Invalid", result.output)
+                self.assertEqual(result.log_file.read_text(), payload)
+
+    def test_diff_and_matches_reveal_later_files_without_full_early_results(self) -> None:
+        from scripts.output_views import choose_view, format_view
+        self.assertEqual(choose_view(["git diff && make"]), "raw")
+        self.assertEqual(choose_view(["git", "diff", "--", "a b"]), "diff")
+        diff = b"diff --git a/a b/a\n@@ -1 +1 @@\n-old\n" + b"+row\n" * 100 + b"diff --git a/b b/b\n@@ -1 +1 @@\n+bug\n"
+        self.assertIn("+bug", format_view(diff, "diff", 125, fields=[]))
+        hits = b"a:2:match\n" * 100 + b"b:3:other\n"
+        result = format_view(hits, "matches", 100, fields=[])
+        self.assertIn("101 matches in 2 files", result)
+        self.assertIn("3:other", result)
+
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,

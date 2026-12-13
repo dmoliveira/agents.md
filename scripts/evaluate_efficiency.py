@@ -128,6 +128,7 @@ def _summarize(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "priced_tasks": len(costs),
         "total_cost_usd": float(sum(costs)) if len(costs) == task_count else None,
         "cached_prompt_tokens": cached_prompt_tokens,
+        "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
         ),
@@ -144,6 +145,7 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
         "prompt_tokens": prompt_tokens,
         "completion_tokens": row["completion_tokens"],
         "total_tokens": prompt_tokens + row["completion_tokens"],
+        "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
         "total_cost_usd": float(row["cost_usd"]) if row["cost_usd"] is not None else None,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
@@ -208,6 +210,9 @@ def compare_results(
         "accuracy_maintained": accuracy_maintained,
         "turns_increased": turns_increased,
         "tokens_increased": token_delta > 0,
+        "uncached_prompt_token_delta": (
+            candidate_summary["uncached_prompt_tokens"] - baseline_summary["uncached_prompt_tokens"]
+        ),
     }
     for metric in OPTIONAL_METRICS:
         if not any(metric in row for run in (baseline, candidate) for row in run.values()):
@@ -249,6 +254,9 @@ def compare_results(
                     for key in OPTIONAL_METRICS if key in baseline_task
                 },
                 "turns": turn_delta,
+                "uncached_prompt_tokens": (
+                    candidate_task["uncached_prompt_tokens"] - baseline_task["uncached_prompt_tokens"]
+                ),
                 "total_tokens": (
                     candidate_task["total_tokens"] - baseline_task["total_tokens"]
                 ),

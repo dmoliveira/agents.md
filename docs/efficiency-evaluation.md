@@ -67,6 +67,12 @@ prices in each run. `total_cost_usd` is `null` for an incompletely priced run, a
 task's cost delta is `null` unless both prices are known. Missing prices do
 not affect the regression checks.
 
+Include cache reads and writes in `prompt_tokens` and **only reads** in
+`cached_prompt_tokens`. `uncached_prompt_tokens` is the difference, including
+writes. `comparison.uncached_prompt_token_delta` is candidate minus baseline.
+Inspect this alongside hit rate: a larger prompt can increase both the hit
+rate and uncached input. This diagnostic does not change the exit policy.
+
 - Losing a previously passing task is a regression even if another task improves.
 - With coverage preserved, increases in total turns, tokens, elapsed seconds
   or tool calls are flagged. A latency flag is a signal to examine variance.

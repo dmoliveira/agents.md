@@ -104,6 +104,9 @@ class EfficiencyEvaluationTests(unittest.TestCase):
         self.assertEqual(candidate["total_turns"], 6)
         self.assertEqual(candidate["total_cost_usd"], 0.02)
         self.assertEqual(candidate["prompt_cache_hit_rate"], 0.25)
+        self.assertEqual(candidate["uncached_prompt_tokens"], 300)
+        self.assertEqual(report["comparison"]["uncached_prompt_token_delta"], 100)
+        self.assertEqual(report["tasks"]["a"]["delta"]["uncached_prompt_tokens"], -50)
         self.assertEqual(report["tasks"]["a"]["candidate"]["total_tokens"], 120)
 
     def test_flags_more_turns_when_accuracy_is_maintained(self) -> None:

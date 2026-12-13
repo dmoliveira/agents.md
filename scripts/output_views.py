@@ -112,7 +112,63 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
     return found, summaries[-5:]
 
 
-def _checks(lines: list[str], previous: bytes | None) -> list[str]:
+def _unittest_blocks(lines: list[str]) -> list[tuple[int, int]]:
+    """Half-open failure ranges from completed unittest reports, in log order."""
+    blocks = []
+    starts = []
+    for i in range(len(lines) - 1):
+        # A test's short description may occupy one line under the title.
+        if (lines[i] == "=" * 70 and lines[i + 1].startswith(("FAIL: ", "ERROR: "))
+                and "-" * 70 in lines[i + 2:i + 4]):
+            starts.append(i + 1)
+        elif starts and lines[i] == "-" * 70 and re.match(r"Ran \d+ tests? in ", lines[i + 1]):
+            for start, end in zip(starts, [s - 1 for s in starts[1:]] + [i]):
+                blocks.append((start, end))
+            starts.clear()
+    return blocks
+
+
+def format_failure(data: bytes, number: int, budget: int) -> str:
+    """Replay exactly one unittest failure. Never fall back to the whole log."""
+    if len(data) > MAX_SCAN:
+        raise ValueError("failure selection exceeds 4 MiB scan limit")
+    lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
+    blocks = _unittest_blocks(lines)
+    if not 1 <= number <= len(blocks):
+        raise ValueError(f"failure #{number} unavailable ({len(blocks)} in completed unittest reports)")
+    start, end = blocks[number - 1]
+    body = "\n".join(lines[start:end]).rstrip()
+    return _clip(f"#{number}/{len(blocks)} {body}".encode(), budget)
+
+
+def _checks(lines: list[str], previous: bytes | None, budget: int) -> list[str]:
+    # Number only the presentation, never the comparison keys. A rerun may
+    # change the order or remove an earlier test without changing the cause.
+    blocks = _unittest_blocks(lines) if previous is None else []
+    if blocks:
+        rows = [f"{len(blocks)} unittest failure blocks; replay with --failure N"]
+        outside = []
+        last = 0
+        for number, (start, end) in enumerate(blocks, 1):
+            outside.extend(lines[last:start - 1])
+            last = end
+            found, _ = _diagnostics(lines[start + 1:end])
+            found.pop("Traceback (most recent call last):", None)
+            # The title normally repeats the test method in its qualified ID.
+            rows.append(f"#{number} {lines[start].partition(' (')[0]}")
+            rows.extend(found)
+        outside.extend(lines[last:])
+        other, summary = _diagnostics(outside)
+        # Don't let noise from passing tests force an otherwise complete
+        # failure index through the head/tail clipper.
+        room = budget - len("\n".join([*rows, *summary]).encode()) - len(b"\n...")
+        for text in other:
+            room -= len(text.encode()) + 1
+            if room < 0:
+                rows.append("...")
+                break
+            rows.append(text)
+        return [*rows, *summary]
     found, summary = _diagnostics(lines)
     if previous is not None:
         old, _ = _diagnostics(ANSI.sub("", previous.decode(errors="replace")).splitlines())
@@ -164,8 +220,11 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
         elif view == "matches":
             rows = _matches(lines)
         else:
-            rows = _checks(lines, previous)
-    raw = "\n".join(rows).encode(errors="replace")
+            rows = _checks(lines, previous, budget)
+    return _clip("\n".join(rows).encode(errors="replace"), budget)
+
+
+def _clip(raw: bytes, budget: int) -> str:
     if len(raw) <= budget:
         return raw.decode()
     marker = b"\n...\n"

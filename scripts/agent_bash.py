@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .output_views import MAX_SCAN, choose_view, format_view
+    from .output_views import MAX_SCAN, choose_view, format_failure, format_view
 else:
-    from output_views import MAX_SCAN, choose_view, format_view
+    from output_views import MAX_SCAN, choose_view, format_failure, format_view
 
 
 @dataclass(frozen=True)
@@ -213,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                         default="raw", help="optional command output projection; auto needs literal argv")
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
     parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")
+    parser.add_argument("--failure", type=int, metavar="N", help="show numbered unittest failure N from --from-log")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
     parser.add_argument(
         "--log-dir", type=Path, help="directory for local stdout/stderr logs"
@@ -230,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
         import shlex
 
         command = shlex.join(command_parts)
+    if args.failure is not None and (not args.from_log or args.failure < 1 or args.view not in {"raw", "checks"}
+                                     or args.since_log or args.fields is not None):
+        parser.error("--failure needs --from-log and a positive index, without other projections")
     if args.from_log:
         if command_parts or args.async_mode or args.cwd or args.log_dir:
             parser.error("--from-log cannot run a command or use execution options")
@@ -253,7 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("previous log exceeds 4 MiB scan limit")
         if args.from_log:
             with _open_log(args.from_log) as fd:
-                output, _ = _preview(fd, args.max_bytes, view, fields, previous)
+                if args.failure is not None:
+                    output = format_failure(os.pread(fd, MAX_SCAN + 1, 0), args.failure, args.max_bytes)
+                else:
+                    output, _ = _preview(fd, args.max_bytes, view, fields, previous)
             sys.stdout.write(output)
             return 0
         result = run_bash(

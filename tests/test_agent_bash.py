@@ -15,6 +15,69 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_select_one_failure_across_real_unittest_reports_without_rerunning(self) -> None:
+        class Broken(unittest.TestCase):
+            def test_rows(self):
+                """Check each row."""
+                for row in ("first", "second"):
+                    with self.subTest(row=row):
+                        self.fail(f"incorrect {row} value")
+
+            def test_reader(self):
+                raise ValueError("reader stopped")
+
+        log = io.StringIO()
+        runner = unittest.TextTestRunner(stream=log)
+        log.write("error: fixture noise " + "x" * 1400 + "\n")
+        runner.run(Broken("test_rows"))
+        runner.run(Broken("test_reader"))
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            saved = Path(tmp) / "failed.log"
+            data = log.getvalue().replace("\n", "\r\n").encode()
+            saved.write_bytes(data)
+            args = ["--from-log", str(saved), "--max-bytes", "900"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--view", "checks"]), 0)
+            preview = out.getvalue()
+            self.assertIn("#2 FAIL: test_rows", preview)
+            self.assertIn("#3 ERROR: test_reader", preview)
+            self.assertIn("ValueError: reader stopped", preview)
+            self.assertLessEqual(len(preview.encode()), 900)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--failure", "2"]), 0)
+            detail = out.getvalue()
+            self.assertIn("#2/3 FAIL: test_rows", detail)
+            self.assertIn("incorrect second value", detail)
+            self.assertIn("Check each row.", detail)
+            self.assertNotIn("incorrect first value", detail)
+            self.assertNotIn("reader stopped", detail)
+            self.assertNotIn("fixture noise", detail)
+            self.assertEqual(saved.read_bytes(), data)
+            self.assertEqual(list(saved.parent.iterdir()), [saved])
+            spawn.assert_not_called()
+
+    def test_failure_selection_fails_closed_and_obeys_byte_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            log = Path(tmp) / "log"
+            args = ["--from-log", str(log), "--failure", "1"]
+            for bad in (["--failure", "1", "--", "false"], [*args, "--failure", "0"],
+                        [*args, "--view", "json"], [*args, "--since-log", str(log)], [*args, "--", "false"]):
+                with self.assertRaises(SystemExit):
+                    main(bad)
+            partial = "=" * 70 + "\nFAIL: test_one\n" + "-" * 70 + "\n" + "é" * 200 + "\nAssertionError: end\n"
+            full = partial + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n"
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                for text in (partial, "PRIVATE\nFAIL: test_one\n", full + "x" * (4 * 1024 * 1024)):
+                    log.write_text(text)
+                    self.assertEqual(main(args), 2)
+                log.write_text(full)
+                self.assertEqual(main([*args, "--failure", "2"]), 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(main([*args, "--max-bytes", "96"]), 0)
+            self.assertIn("#1/1 FAIL: test_one", out.getvalue())
+            self.assertIn("AssertionError: end", out.getvalue())
+            self.assertLessEqual(len(out.getvalue().encode()), 96)
+
     def test_check_details_survive_fixture_noise_and_compare_item_by_item(self) -> None:
         from scripts.output_views import format_view
 

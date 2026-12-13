@@ -42,6 +42,7 @@ local. A detached process always returns its PID and raw log instead.
 python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filename 'run_bash' scripts
 python3 scripts/agent_bash.py --view checks -- make test
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
+python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
 python3 scripts/agent_bash.py --view diff -- git --no-pager diff -- src
 python3 scripts/agent_bash.py --view json --fields id,status -- cat results.json
@@ -51,6 +52,13 @@ python3 scripts/agent_bash.py --view json --fields id,status -- cat results.json
 creating a new log. Its exit status is for rendering, not for the original
 process. Use a positive byte budget and a concrete view. For detached runs,
 a snapshot alone cannot tell you whether the process has finished.
+
+For a completed Python `unittest` report, `--view checks` numbers the
+`FAIL:` and `ERROR:` blocks in log order, including individual subtests.
+Use `--from-log PATH --failure N` to read one traceback and its context
+within the byte budget. Numbers refer only to that log. Missing blocks,
+an incomplete report or a log over 4 MiB return an error without printing
+the raw log. `--since-log` compares unnumbered diagnostics.
 
 `auto` recognizes literal `git diff`, `git --no-pager diff`, `rg` and common
 test/build argv including `python3 -B -m unittest`. Choose the view explicitly

@@ -40,7 +40,10 @@ local. A detached process always returns its PID and raw log instead.
 
 ```bash
 python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filename 'run_bash' scripts
+python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3
+python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3 --match-start 25
 python3 scripts/agent_bash.py --view checks -- make test
+python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
@@ -63,8 +66,27 @@ the raw log. `--since-log` compares unnumbered diagnostics.
 `auto` recognizes literal `git diff`, `git --no-pager diff`, `rg` and common
 test/build argv including `python3 -B -m unittest`. Choose the view explicitly
 for a shell script or unrecognized flag combinations.
-`matches` groups `path:line:text`, showing three hits per file. `diff`
-keeps headers and four change lines per hunk. `checks` prioritizes Python
+`matches` groups `path:line:text` in first-seen file order. Use
+`rg --sort path -n --with-filename --no-heading --color never` for stable
+rows. The preview shows up to three samples per file. If they do not fit,
+it shows a numbered index with the first line number and total hit count.
+Replay a file with `--from-log PATH --match-file N`. Follow a continuation
+with `--match-start N` (first file in the index, or first hit when keeping
+`--match-file`). Numbers start at one and refer only to that log. An
+oversized row ends in `...`; use a larger budget for detail. Selections
+require at least 128 bytes and reject mixed or oversized logs. They never
+open paths mentioned in results. Avoid filenames containing newlines or
+ambiguous `:number:` separators.
+
+`ci` summarizes tab-separated `gh pr checks` output, including `--watch`.
+The last status for each check name and URL is shown, with failures first
+and links for failed, cancelled or pending checks. Different job URLs
+stay separate. Repeated names without job URLs are ambiguous and fall
+back to a marked preview. `auto` recognizes literal `gh pr checks` arguments. A
+snapshot describes observed rows only; check the process exit status.
+Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
+
+`diff` keeps headers and four change lines per hunk. `checks` prioritizes Python
 exceptions and their innermost frames, unittest set differences, and the
 bullet list following a `: FAIL` check before warning floods.
 `--since-log` compares diagnostic lines against a prior run

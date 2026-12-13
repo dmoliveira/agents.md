@@ -193,6 +193,85 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("101 matches in 2 files", result)
         self.assertIn("3:other", result)
 
+    def test_search_replay_pages_files_and_individual_hits_without_running_commands(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "hits.log"
+            entries = [f"src/f {i}.py:{i}:example {i}" for i in range(1, 18)]
+            entries.extend(f"src/f 7.py:{n}:écho {n}" for n in range(18, 47))
+            original = "\n".join(entries).encode()
+            log.write_bytes(original)
+
+            def pages(*args):
+                start = 1
+                while True:
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output), patch("scripts.agent_bash.run_bash") as run:
+                        self.assertEqual(main(["--from-log", str(log), "--max-bytes", "150",
+                                               "--match-start", str(start), *args]), 0)
+                    run.assert_not_called()
+                    text = output.getvalue()
+                    self.assertLessEqual(len(text.encode()), 150)
+                    rows = text.splitlines()[1:]
+                    more = re.fullmatch(r"\[more: --match-start (\d+)\]", rows[-1])
+                    if not more:
+                        yield from rows
+                        return
+                    yield from rows[:-1]
+                    self.assertGreater(int(more[1]), start)
+                    start = int(more[1])
+
+            index = list(pages())
+            self.assertEqual([row.split(" ")[0] for row in index], [f"#{i}" for i in range(1, 18)])
+            self.assertIn("#7 src/f 7.py:7 (30)", index)
+            self.assertEqual(list(pages("--match-file", "7")),
+                             [s.split(":", 1)[1] for s in entries if s.startswith("src/f 7.py:")])
+            self.assertEqual(log.read_bytes(), original)
+
+    def test_match_selection_rejects_mixed_logs_and_can_advance_past_an_oversized_hit(self) -> None:
+        from scripts.output_views import MAX_SCAN, format_matches
+
+        data = ("src.py:14:" + "界" * 200 + "\nsrc.py:27:found\n").encode()
+        first = format_matches(data, 128, file=1)
+        self.assertLessEqual(len(first.encode()), 128)
+        self.assertIn("--match-start 2", first)
+        self.assertIn("27:found", format_matches(data, 128, file=1, start=2))
+        for bad, file, start in ((data, 2, 1), (data, 1, 0), (data, 1, 3), (data + b"PRIVATE", 1, 1),
+                                 (b"x" * (MAX_SCAN + 1), 1, 1)):
+            with self.assertRaises(ValueError) as caught:
+                format_matches(bad, 128, file=file, start=start)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+
+    def test_ci_watch_tracks_last_state_per_job_and_retains_failure_evidence(self) -> None:
+        from scripts.output_views import choose_view, format_view
+
+        self.assertEqual(choose_view(["gh", "pr", "checks", "12", "--watch"]), "ci")
+        self.assertEqual(choose_view(["gh", "pr", "checks", "--json=name,state"]), "raw")
+        banner = b"Refreshing checks status every 10 seconds. Press Ctrl+C to quit.\n\n"
+        pending = b"build\tpending\t0\thttps://example.test/1\t\n"
+        passed = b"build\tpass\t15s\thttps://example.test/1\t\n"
+        failed = b"build\tfail\t11s\thttps://example.test/2\tcompile failed\n"
+        raw = (banner + pending) * 120 + (banner + passed + failed) * 2
+        summary = format_view(raw, "ci", 220, fields=[])
+        self.assertIn("2 checks (1 fail, 1 pass)", summary)
+        self.assertEqual(summary.count("pass build 15s"), 1)
+        self.assertIn("fail build 11s https://example.test/2 compile failed", summary)
+        self.assertNotIn("pending", summary)
+        self.assertLess(summary.index("fail build"), summary.index("pass build"))
+        recovered = format_view(failed + passed.replace(b"/1", b"/2"), "ci", 220, fields=[])
+        self.assertIn("earlier failure", recovered)
+        mixed = format_view(raw + b"gh: connection closed", "ci", 180, fields=[])
+        self.assertIn("Unrecognized CI output", mixed)
+        self.assertIn("connection closed", mixed)
+        self.assertNotIn("Last seen", mixed)
+        unlinked = b"lint\tfail\t10s\t\tprovider A\nlint\tpass\t12s\t\tprovider B\n"
+        ambiguous = format_view(unlinked, "ci", 200, fields=[])
+        self.assertNotIn("Last seen", ambiguous)
+        self.assertIn("without a job URL", ambiguous)
+        self.assertIn("provider A", ambiguous)
+        self.assertIn("provider B", ambiguous)
+
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,

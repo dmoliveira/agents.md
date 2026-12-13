@@ -319,6 +319,24 @@ def build_html(
         .hero .cta-row .btn {{ width: 100%; justify-content: center; }}
         .topbar .nav {{ gap: .35rem; }}
       }}
+      .adapter-card {{ padding: 1rem; border: 1px solid #bc957965; border-radius: 1rem; background: #fffaf1; }}
+      .stats .adapter-card, .stats .adapter-card p {{ color: #3f3229; }}
+      .stats .adapter-card a {{ color: #6f3309; }}
+      @media (max-width: 600px) {{
+        .hero .hero-card .cta-row {{ display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }}
+        .hero .cta-row .btn-primary {{ grid-column: 1 / -1; }}
+        .hero .cta-row .btn-secondary {{ font-size: .83rem; padding-inline: .4rem; text-align: center; }}
+        .hero .stats img {{ aspect-ratio: 3; object-fit: cover; }}
+      }}
+      .adapter-card h2 {{ font: 600 1.35rem Georgia,serif; margin: 0 0 .7rem; }}
+      .adapter-card details {{ border-top: 1px solid #decfbd; }}
+      .adapter-card summary {{ color: #77370e; font-weight: 700; cursor: pointer; padding-block: .7rem; min-height: 44px; }}
+      .adapter-card details[open] summary {{ color: #17534b; }}
+      .adapter-card p {{ font-size: .96rem; line-height: 1.5; margin: 0 0 .8rem; }}
+      .adapter-card code {{ overflow-wrap: anywhere; color: #63310e; font-size: .88rem; }}
+      .adapter-card a {{ text-decoration: underline; text-underline-offset: .2em; }}
+      .stats .edition {{ display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem; align-items: baseline; }}
+      .stats .edition .stat {{ padding: .55rem; }}
     </style>
   </head>
   <body>
@@ -347,7 +365,24 @@ def build_html(
           </div>
         </article>
         <aside class="hero-card stats">
-          <img src="playbook.webp" width="960" height="480" alt="">
+        <img src="playbook.webp" width="960" height="480" alt="">
+        <div class="adapter-card">
+          <h2>Where does my host look?</h2>
+          <details name="adapter" open>
+            <summary>OpenCode</summary>
+            <p>Start at the root <code>AGENTS.md</code>. Add local rules in nested files and keep shared skills in <code>.agents/skills/</code>.</p>
+          </details>
+          <details name="adapter">
+            <summary>Codex</summary>
+            <p>Instructions accumulate from the root to your working directory. A local <code>AGENTS.override.md</code> takes precedence over the regular file in that directory.</p>
+          </details>
+          <details name="adapter">
+            <summary>Cursor &amp; Antigravity</summary>
+            <p>Use root or nested <code>AGENTS.md</code> with Cursor. Antigravity also recognises <code>GEMINI.md</code>. Keep the shared contract in one place.</p>
+          </details>
+          <a href="https://github.com/{REPO}/blob/main/docs/agent-tool-adapters.md">Full adapter guide ↗</a>
+        </div>
+        <div class="edition">
           <div class="stat">
             <span class="stat-label">Latest release</span>
             <span class="stat-value"><a href="{release_url}">v{escape(version)}</a></span>
@@ -356,10 +391,7 @@ def build_html(
             <span class="stat-label">Changelog update</span>
             <span class="stat-value">{escape(changelog_date)}</span>
           </div>
-          <div class="stat">
-            <span class="stat-label">Execution</span>
-            <span class="stat-value">Bash or Code Mode</span>
-          </div>
+        </div>
           <p class="mini-note">The changelog may include changes not yet in a tagged release.</p>
         </aside>
       </section>

@@ -297,6 +297,28 @@ def build_html(
         .hero-card, .panel, .donation {{ padding: 22px; }}
         .step-list li {{ grid-template-columns: 1fr; gap: 8px; }}
       }}
+      .hero-card, .panel, .grid > * {{ min-width: 0; overflow-wrap: anywhere; }}
+      .hero-card h1 {{ text-wrap: balance; font-size: clamp(2.45rem, 4.9vw, 4.15rem); line-height: 1.03; letter-spacing: -.05em; }}
+      .topbar .brand, .eyebrow, .stat-label, .nav, .meta-chip, .btn {{ font-family: system-ui, sans-serif; }}
+      .topbar .nav a {{ display: inline-flex; align-items: center; min-height: 42px; }}
+      .hero .stats {{ padding: 0 1.4rem 1.4rem; gap: 0; align-content: start; background: #143c3d; color: #fff8e9; }}
+      .hero .stats img {{ width: calc(100% + 2.8rem); margin: 0 -1.4rem .45rem; height: auto; display: block; }}
+      .stats .stat {{ display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; justify-content: space-between; border-color: #ffffff33; }}
+      .stats .stat-label, .stats .mini-note {{ color: #d2e3dc; }}
+      .stats .stat-label {{ font-size: .71rem; letter-spacing: .09em; margin: 0; }}
+      .stats .stat-value {{ font-size: 1.12rem; }}
+      .stats a {{ color: #ffce91; text-decoration: underline; text-underline-offset: .2em; }}
+      .hero-card::after {{ pointer-events: none; }}
+      .hero .mini-note {{ font-size: .95rem; margin: .7rem 0 0; }}
+      .btn, .map-card a {{ text-underline-offset: .24em; }}
+      .map-card:focus-within, .map-card:hover {{ border-color: var(--accent-2); }}
+      :focus-visible {{ outline: 3px solid #d87632; outline-offset: 4px; }}
+      @media (max-width: 600px) {{
+        .hero-card h1 {{ font-size: clamp(2rem, 9vw, 3.25rem); }}
+        .step-list li {{ grid-template-columns: minmax(0, 1fr); gap: .4rem; }}
+        .hero .cta-row .btn {{ width: 100%; justify-content: center; }}
+        .topbar .nav {{ gap: .35rem; }}
+      }}
     </style>
   </head>
   <body>
@@ -312,28 +334,20 @@ def build_html(
       </header>
       <section class="hero">
         <article class="hero-card">
-          <span class="eyebrow">Fresh on GitHub Pages</span>
+          <span class="eyebrow">OpenCode &amp; Codex</span>
           <h1>Shared instructions for coding agents.</h1>
           <p>
             Use one short contract across OpenCode and Codex. Load skills on demand
             and measure the effect of changes on accuracy, turns and token use.
           </p>
-          <div class="hero-meta">
-            <span class="meta-chip">Tagged release v{escape(version)}</span>
-            <span class="meta-chip">Changelog: {escape(changelog_date)}</span>
-            <span class="meta-chip">Native tools only</span>
-          </div>
           <div class="cta-row">
-            <a class="btn btn-primary" href="{repo_url}">Open the repository</a>
-            <a class="btn btn-secondary" href="https://github.com/{REPO}/blob/main/docs/index.md">Browse the docs hub</a>
+            <a class="btn btn-primary" href="#quick-start">Quick start ↓</a>
+            <a class="btn btn-secondary" href="{repo_url}">Repository ↗</a>
             <a class="btn btn-secondary" href="https://github.com/{REPO}/blob/main/AGENTS.md">Read AGENTS.md</a>
           </div>
         </article>
         <aside class="hero-card stats">
-          <div class="stat">
-            <span class="stat-label">GitHub Pages</span>
-            <span class="stat-value"><a href="{pages_url}">Live docs site</a></span>
-          </div>
+          <img src="playbook.webp" width="960" height="480" alt="">
           <div class="stat">
             <span class="stat-label">Latest release</span>
             <span class="stat-value"><a href="{release_url}">v{escape(version)}</a></span>
@@ -346,13 +360,13 @@ def build_html(
             <span class="stat-label">Execution</span>
             <span class="stat-value">Bash or Code Mode</span>
           </div>
-          <p class="mini-note">The page is regenerated from the docs index and changelog during preflight and deploy.</p>
+          <p class="mini-note">The changelog may include changes not yet in a tagged release.</p>
         </aside>
       </section>
 
       <section class="grid">
         <article class="panel">
-          <h2>Quick start</h2>
+          <h2 id="quick-start">Quick start</h2>
           <p>Start with the contract and the adapter guide for your host.</p>
           <ol class="step-list">{quick_steps}</ol>
         </article>

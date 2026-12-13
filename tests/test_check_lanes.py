@@ -5,23 +5,50 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.check_lanes import check
+from scripts.check_lanes import check, snapshot
+
+
+def git(where, *argv, check=True):
+    return subprocess.run(
+        ["git", "--no-pager", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *argv],
+        cwd=where, env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0"),
+        check=check, timeout=8, capture_output=True,
+    )
 
 
 class LanesTest(unittest.TestCase):
+    def test_snapshot_preserves_literal_paths_and_rejects_unmerged_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            git(repo, "init", "-b", "main")
+            with self.assertRaisesRegex(ValueError, "existing commit"):
+                snapshot(repo)
+            (repo / "old").write_text("base\n")
+            git(repo, "add", "--", "old")
+            git(repo, "commit", "-m", "base")
+            git(repo, "switch", "-c", "topic")
+            (repo / "old").write_text("topic\n")
+            git(repo, "commit", "-am", "topic")
+            git(repo, "switch", "main")
+            (repo / "old").write_text("main\n")
+            git(repo, "commit", "-am", "main")
+            self.assertNotEqual(git(repo, "merge", "topic", check=False).returncode, 0)
+            (repo / "old").write_text("resolved but not staged\n")
+            with self.assertRaisesRegex(ValueError, "unmerged"):
+                snapshot(repo)
+            git(repo, "merge", "--abort")
+            git(repo, "mv", "--", "old", "  new\nname")
+            (repo / "x y").write_text("not tracked")
+            _, branch, paths = snapshot(repo)
+            self.assertEqual(branch, b"main")
+            self.assertEqual(paths, {Path("old"), Path("  new\nname"), Path("x y")})
+
     def test_separate_worktrees_and_hidden_reversals(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             parent, a, b = (root / name for name in ("parent", "first", "second"))
             parent.mkdir()
-
-            def git(where, *argv):
-                subprocess.run(
-                    ["git", "--no-pager", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-                     "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *argv],
-                    cwd=where, env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0"),
-                    check=True, timeout=8, capture_output=True,
-                )
 
             git(parent, "init", "-b", "main")
             git(parent, "commit", "--allow-empty", "-m", "fixture")
@@ -56,6 +83,15 @@ class LanesTest(unittest.TestCase):
             self.assertIn("changed=1,0", check(parent, lanes, [], base))
             with self.assertRaises(ValueError):
                 check(parent, lanes, [], None)
+            git(a, "add", "--", "src/file")
+            git(a, "commit", "-m", "allowed")
+            (a / "src/file").write_text("edited again")
+            (a / "src/new").touch()
+            self.assertIn("changed=2,0", check(parent, lanes, [], base))
+            (parent / "src").touch()
+            with self.assertRaisesRegex(ValueError, "overlapping"):
+                check(parent, lanes, [], base)
+            (parent / "src").unlink()
             (b / "wrong").write_text("outside")
             git(b, "add", "--", "wrong")
             git(b, "commit", "-m", "unexpected")

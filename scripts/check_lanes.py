@@ -24,11 +24,12 @@ def git(root: Path, *args: str) -> bytes:
 
 
 def identity(root: Path) -> Path:
-    top = os.fsdecode(git(root, "rev-parse", "--show-toplevel").removesuffix(b"\n"))
-    if Path(top).resolve() != root:
+    paths = git(root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+    # rev-parse doesn't support NUL separation. Only accept two unambiguous paths.
+    parts = paths.removesuffix(b"\n").split(b"\n")
+    if len(parts) != 2 or Path(os.fsdecode(parts[0])).resolve() != root:
         raise ValueError("run from a Git root and name each worker root")
-    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(os.fsdecode(common.removesuffix(b"\n"))).resolve()
+    return Path(os.fsdecode(parts[1])).resolve(strict=True)
 
 
 def claim(raw: str) -> Path:
@@ -43,21 +44,32 @@ def folded(path: Path) -> Path:
     return Path(unicodedata.normalize("NFC", str(path)).casefold())
 
 
-def changes(root: Path, base: str) -> set[Path]:
-    # Compare committed, index and working states separately. A later
-    # reversal in another layer must not hide an out-of-scope edit.
+def snapshot(root: Path) -> tuple[str, bytes, set[Path]]:
+    """Read the branch and both local change layers in the same Git call."""
+    raw = git(root, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+              "--no-renames", "--untracked-files=all", "-z", "--", ".")
+    head, branch = "", b""
     paths = set()
-    for refs in (["--cached", base], [base, "HEAD"]):
-        raw = git(root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
-                  "--no-textconv", *refs, "--", ".")
-        paths.update(Path(os.fsdecode(p)) for p in raw.split(b"\0") if p)
-    status = git(root, "status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", ".")
-    for record in status.split(b"\0"):
-        if record:
-            if record[0:2] in {b"DD", b"AA"} or b"U" in record[:2]:
-                raise ValueError("resolve unmerged paths first")
-            paths.add(Path(os.fsdecode(record[3:])))
-    return paths
+    for record in raw.split(b"\0"):
+        if record.startswith(b"# branch.oid "):
+            head = record.removeprefix(b"# branch.oid ").decode("ascii")
+        elif record.startswith(b"# branch.head "):
+            branch = record.removeprefix(b"# branch.head ")
+        elif not record or record.startswith(b"# "):
+            continue
+        elif record.startswith(b"? "):
+            paths.add(Path(os.fsdecode(record[2:])))
+        elif record.startswith(b"u "):
+            raise ValueError("resolve unmerged paths first")
+        else:
+            # Split only the fixed fields, preserving spaces and newlines in paths.
+            fields = record.split(b" ", 8)
+            if len(fields) != 9 or fields[0] != b"1" or not fields[8]:
+                raise ValueError("unexpected Git status entry")
+            paths.add(Path(os.fsdecode(fields[8])))
+    if not head or head == "(initial)" or not branch:
+        raise ValueError("each worktree needs an existing commit")
+    return head, branch, paths
 
 
 def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None) -> str:
@@ -68,20 +80,20 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
     if GIT_OVERRIDES.intersection(os.environ):
         raise ValueError("run lane checks without Git repository or index overrides")
     repo = identity(parent)
-    base = git(parent, "rev-parse", "HEAD").decode().strip()
+    base, parent_branch, pending = snapshot(parent)
     if verify is not None and verify != base:
         raise ValueError("parent moved; recheck the integration base")
     reserved = [folded(claim(p)) for p in shared]
-    reserved.extend(folded(p) for p in changes(parent, base))
+    reserved.extend(folded(p) for p in pending)
     roots = {parent}
-    branches = {b"", b"main", b"master", git(parent, "branch", "--show-current").strip()}
+    branches = {b"(detached)", b"main", b"master", parent_branch}
     counts = []
     for directory, *entries in lanes:
         root = Path(directory).resolve(strict=True)
         if root in roots or identity(root) != repo:
             raise ValueError("each writer needs a distinct worktree of this repository")
         roots.add(root)
-        branch = git(root, "branch", "--show-current").strip()
+        head, branch, actual = snapshot(root)
         if branch in branches:
             raise ValueError("each writer needs a distinct task branch")
         branches.add(branch)
@@ -95,12 +107,16 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
             if any(key.is_relative_to(p) or p.is_relative_to(key) for p in reserved):
                 raise ValueError("overlapping worker, parent or shared path")
         reserved.extend(folded(p) for p in owned)
-        head = git(root, "rev-parse", "HEAD").decode().strip()
-        actual = changes(root, base)
         if verify is None and (head != base or actual):
             raise ValueError("start each worker clean at the parent's HEAD")
         if verify is not None:
-            git(root, "merge-base", "--is-ancestor", base, head)
+            if head != base:
+                # Compare the captured commits separately: an index reversal
+                # must not erase an out-of-scope committed edit.
+                git(root, "merge-base", "--is-ancestor", base, head)
+                paths = git(root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                            "--no-textconv", base, head, "--", ".")
+                actual.update(Path(os.fsdecode(p)) for p in paths.split(b"\0") if p)
             outside = [p for p in actual if not any(p.is_relative_to(o) for o in owned)]
             if outside:
                 raise ValueError(f"worker {len(counts) + 1}: {len(outside)} out-of-scope paths")

@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.check_lanes import check
 
@@ -28,6 +29,23 @@ class LanesTest(unittest.TestCase):
                 git(parent, "worktree", "add", "-b", path.name, str(path))
             lanes = [[str(a), "src"], [str(b), "tests"]]
             base = check(parent, lanes, ["docs"], None).split()[0].split("=")[1]
+            # Stage a file and remove it from disk: using the parent's index
+            # for both trees would make this out-of-scope change disappear.
+            (a / "wrong").write_text("not owned")
+            git(a, "add", "--", "wrong")
+            (a / "wrong").unlink()
+            with self.assertRaisesRegex(ValueError, "out-of-scope"):
+                check(parent, lanes, [], base)
+            with (patch.dict(os.environ, GIT_INDEX_FILE=str(parent / ".git/index")),
+                  self.assertRaisesRegex(ValueError, "index overrides")):
+                check(parent, lanes, [], base)
+            git(a, "restore", "--staged", "--", "wrong")
+            # A second checkout of one branch isn't independent, even if both
+            # roots are clean. Both fixture refs still point at the same SHA.
+            git(b, "symbolic-ref", "HEAD", "refs/heads/first")
+            with self.assertRaisesRegex(ValueError, "distinct task branch"):
+                check(parent, lanes, [], None)
+            git(b, "symbolic-ref", "HEAD", "refs/heads/second")
             for bad in ("src/also", "SRC", "../other", "docs/guide"):
                 with self.assertRaises(ValueError):
                     check(parent, [lanes[0], [str(b), bad]], ["docs"], None)

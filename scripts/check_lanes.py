@@ -8,6 +8,11 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+GIT_OVERRIDES = {
+    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+}
+
 
 def git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(
@@ -58,6 +63,10 @@ def changes(root: Path, base: str) -> set[Path]:
 def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None) -> str:
     if not 1 <= len(lanes) <= 2:
         raise ValueError("use one or two workers")
+    # An inherited index can make all worktrees appear to have the parent's
+    # staged content. Don't silently choose between two different snapshots.
+    if GIT_OVERRIDES.intersection(os.environ):
+        raise ValueError("run lane checks without Git repository or index overrides")
     repo = identity(parent)
     base = git(parent, "rev-parse", "HEAD").decode().strip()
     if verify is not None and verify != base:
@@ -65,6 +74,7 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
     reserved = [folded(claim(p)) for p in shared]
     reserved.extend(folded(p) for p in changes(parent, base))
     roots = {parent}
+    branches = {b"", b"main", b"master", git(parent, "branch", "--show-current").strip()}
     counts = []
     for directory, *entries in lanes:
         root = Path(directory).resolve(strict=True)
@@ -72,8 +82,9 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
             raise ValueError("each writer needs a distinct worktree of this repository")
         roots.add(root)
         branch = git(root, "branch", "--show-current").strip()
-        if branch in {b"", b"main", b"master"}:
-            raise ValueError("use a dedicated task branch")
+        if branch in branches:
+            raise ValueError("each writer needs a distinct task branch")
+        branches.add(branch)
         if not entries:
             raise ValueError("missing worker paths")
         owned = [claim(p) for p in entries]

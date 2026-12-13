@@ -113,8 +113,10 @@ the discrepancy and avoid automatic writes.
 
 Use at most two workers and keep integration, shared documentation and
 cross-cutting config with the parent. Read-only tasks may share a checkout.
-Start writers on clean, distinct task branches at the same commit. From
-the parent Git root, with `shared` set to this trusted checkout:
+Start writers on clean, distinct task branches at the same commit. Run
+the checker outside Git hooks, without repository or index overrides
+such as `GIT_DIR` or `GIT_INDEX_FILE`. From the parent Git root, with
+`shared` set to this trusted checkout:
 
 ```bash
 python3 "$shared/scripts/check_lanes.py" --lane ../parser src/parser --lane ../tests tests/parser --shared docs Makefile

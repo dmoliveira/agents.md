@@ -6,10 +6,11 @@ import argparse
 import math
 import os
 import select
+import stat
 import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,6 +95,47 @@ def _wait_for_exit(pid: int, timeout_seconds: float) -> int | None:
         delay = min(0.02, delay * 2)
 
 
+@contextmanager
+def _open_log(path: Path):
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("expected a regular log file")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("expected a regular log file")
+        yield stream.fileno()
+
+
+def _preview(fd: int, budget: int | None, view: str, fields: list[str] | None,
+             previous: bytes | None) -> tuple[str, bool]:
+    """Return the preview and whether the original log is needed for expansion."""
+    size = os.fstat(fd).st_size
+    if view != "raw" and budget and (size or previous is not None):
+        if size <= MAX_SCAN:
+            return format_view(os.pread(fd, size, 0), view, budget,
+                               fields=fields or [], previous=previous), True
+        if view == "json" or previous is not None:
+            return "View exceeds 4 MiB scan limit; inspect the full log."[:budget], True
+    encoded = None
+    if budget is None or size <= budget:
+        text = os.pread(fd, size, 0).decode(errors="replace")
+        if budget is None:
+            return text, False
+        encoded = text.encode()
+        if len(encoded) <= budget:
+            return text, False
+    # Include the marker and any UTF-8 replacement characters in the budget.
+    marker = "\n…\n" if budget >= 7 else ""
+    remaining = budget - len(marker.encode())
+    head = remaining // 2
+    tail = remaining - head
+    if encoded is not None:
+        first, last = encoded[:head], encoded[-tail:]
+    else:
+        first = os.pread(fd, head, 0).decode(errors="replace").encode()[:head]
+        last = os.pread(fd, tail, size - tail).decode(errors="replace").encode()[-tail:]
+    return first.decode(errors="ignore") + marker + last.decode(errors="ignore"), True
+
+
 def run_bash(
     command: str,
     *,
@@ -143,25 +185,9 @@ def run_bash(
         if return_code is None:
             return RunResult(log_file, True, process_id, None, "")
 
-        size = os.fstat(log_fd).st_size
-        if view != "raw" and max_bytes and (size or previous is not None):
-            if size > MAX_SCAN:
-                # Never silently fall back to unselected values for a JSON projection.
-                if view == "json" or previous is not None:
-                    preview = "View exceeds 4 MiB scan limit; inspect the full log."[:max_bytes]
-                    return RunResult(log_file, False, None, return_code, preview)
-            else:
-                output = format_view(os.pread(log_fd, size, 0), view, max_bytes,
-                                     fields=fields or [], previous=previous)
-                return RunResult(log_file, False, None, return_code, output)
-        # Read from the original descriptor. Keep the private log for large results.
-        if max_bytes is not None and size > max_bytes:
-            head = max_bytes // 2
-            first = os.pread(log_fd, head, 0)
-            last = os.pread(log_fd, max_bytes - head, size - (max_bytes - head))
-            preview = first.decode(errors="replace") + "\n…\n" + last.decode(errors="replace")
-            return RunResult(log_file, False, None, return_code, preview)
-        output = os.pread(log_fd, size, 0).decode(errors="replace")
+        output, keep = _preview(log_fd, max_bytes, view, fields, previous)
+        if keep:
+            return RunResult(log_file, False, None, return_code, output)
     log_file.unlink(missing_ok=True)
     return RunResult(None, False, None, return_code, output)
 
@@ -186,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--view", choices=["raw", "auto", "checks", "matches", "diff", "json"],
                         default="raw", help="optional command output projection; auto needs literal argv")
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
+    parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
     parser.add_argument(
         "--log-dir", type=Path, help="directory for local stdout/stderr logs"
@@ -203,23 +230,32 @@ def main(argv: list[str] | None = None) -> int:
         import shlex
 
         command = shlex.join(command_parts)
-    if not command:
+    if args.from_log:
+        if command_parts or args.async_mode or args.cwd or args.log_dir:
+            parser.error("--from-log cannot run a command or use execution options")
+        if args.view == "auto" or args.max_bytes < 1:
+            parser.error("--from-log needs a positive byte budget and a concrete view")
+    elif not command:
         parser.error("provide a shell command after --")
     view = choose_view(command_parts) if args.view == "auto" else args.view
     if args.fields is not None and view != "json":
         parser.error("--fields requires --view json")
     if args.since_log and view != "checks":
         parser.error("--since-log requires the checks view")
+    fields = [k.strip() for k in args.fields.split(",")] if args.fields else []
 
     try:
         previous = None
         if args.since_log:
-            if not args.since_log.is_file() or args.since_log.is_symlink():
-                raise ValueError("expected a regular previous log")
-            with args.since_log.open("rb") as prior:
-                previous = prior.read(MAX_SCAN + 1)
+            with _open_log(args.since_log) as prior:
+                previous = os.pread(prior, MAX_SCAN + 1, 0)
             if len(previous) > MAX_SCAN:
                 raise ValueError("previous log exceeds 4 MiB scan limit")
+        if args.from_log:
+            with _open_log(args.from_log) as fd:
+                output, _ = _preview(fd, args.max_bytes, view, fields, previous)
+            sys.stdout.write(output)
+            return 0
         result = run_bash(
             command,
             timeout_seconds=args.timeout,
@@ -228,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
             log_dir=args.log_dir,
             max_bytes=args.max_bytes or None,
             view=view,
-            fields=[k.strip() for k in args.fields.split(",")] if args.fields else [],
+            fields=fields,
             previous=previous,
         )
     except (OSError, RuntimeError, ValueError) as error:

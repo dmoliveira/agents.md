@@ -13,7 +13,7 @@ Use one Bash tool or direct Python/TypeScript Code Mode for file reads and write
 The execution interface accepts a command, `timeout`, and `async`:
 
 - Normal completion returns command output and the exit status. The reference runner combines stdout and stderr.
-- The CLI previews the first and last 6,000 bytes of larger results and reports the private full log path on stderr. `--max-bytes N` changes the total preview budget; `0` opts into full output. A single quoted string runs as a Bash script; separate arguments preserve their literal values.
+- The CLI previews the beginning and end of larger results within 12,000 bytes and reports the private full log path on stderr. `--max-bytes N` changes the total preview budget, including the omission marker; `0` opts into full raw output. A single quoted string runs as a Bash script; separate arguments preserve their literal values.
 - `async=true` starts the process detached and returns immediately.
 - If `timeout` expires, detach the still-running process instead of killing it.
 - A detached result includes its PID and an absolute local log path containing stdout and stderr. The agent can inspect that file later with Bash.
@@ -41,16 +41,24 @@ local. A detached process always returns its PID and raw log instead.
 ```bash
 python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filename 'run_bash' scripts
 python3 scripts/agent_bash.py --view checks -- make test
+python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
 python3 scripts/agent_bash.py --view diff -- git --no-pager diff -- src
 python3 scripts/agent_bash.py --view json --fields id,status -- cat results.json
 ```
 
-`auto` recognizes literal `git diff`, `rg` and common test/build argv.
-For a shell script or extra flags before a subcommand, choose explicitly.
+`--from-log PATH` reads a regular file once without running a command or
+creating a new log. Its exit status is for rendering, not for the original
+process. Use a positive byte budget and a concrete view. For detached runs,
+a snapshot alone cannot tell you whether the process has finished.
+
+`auto` recognizes literal `git diff`, `git --no-pager diff`, `rg` and common
+test/build argv including `python3 -B -m unittest`. Choose the view explicitly
+for a shell script or unrecognized flag combinations.
 `matches` groups `path:line:text`, showing three hits per file. `diff`
-keeps headers and four change lines per hunk. `checks` extracts diagnostics
-and summaries; `--since-log` compares diagnostic lines against a prior run
+keeps headers and four change lines per hunk. `checks` prioritizes Python
+exceptions and their innermost frames, then errors before warning floods.
+`--since-log` compares diagnostic lines against a prior run
 of the same command. `json` shows keys or selected fields for up to 50
 objects (including `items` arrays). This is not secret filtering. Views
 require a positive byte budget. Above 4 MiB the runner falls back to the

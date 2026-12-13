@@ -10,12 +10,15 @@ from pathlib import Path
 MAX_SCAN = 4 * 1024 * 1024
 ANSI = re.compile(r"\x1b\[[0-9;]*[mK]")
 DIAGNOSTIC = re.compile(
-    r"\b(?:fail(?:ed|ure|ures)?|error(?:s|\[[^\]]+\])?|panic(?:ked)?|fatal|"
-    r"warning|exception|traceback|assertionerror)\b|^E\s{2,}|^\s*-->"
-    r"|(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]", re.IGNORECASE
+    r"\b(?:fail(?:ed|ure|ures)?|errors?|panic(?:ked)?|fatal|exception|traceback)\b|^E\s{2,}",
+    re.IGNORECASE,
 )
+WARNING = re.compile(r"\bwarnings?\b", re.IGNORECASE)
+LOCATION = re.compile(r"^-->|(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]")
+FRAME = re.compile(r'^\s+File "(.+)", line (\d+)')
+EXCEPTION = re.compile(r"^(?:[\w.]+(?:Error|Exception|Interrupt)|Exception|SystemExit)(?::|$)")
 SUMMARY = re.compile(
-    r"^(?:Ran \d+ tests?|OK\b|Tests?:|Test Suites?:|test result:|# (?:tests|pass|fail))"
+    r"^(?:Ran \d+ tests?|OK\b|FAILED \((?:failures|errors)=|Tests?:|Test Suites?:|test result:|# (?:tests|pass|fail))"
     r"|(?<!\d)\d+ (?:passed|failed|skipped|errors?)\b", re.IGNORECASE
 )
 
@@ -25,8 +28,10 @@ def choose_view(argv: list[str]) -> str:
     if not argv:
         return "raw"
     cmd, args = Path(argv[0]).name, argv[1:]
-    if cmd == "git" and args[:1] == ["diff"]:
-        return "diff"
+    if cmd == "git":
+        while args and args[0] in {"--no-pager", "--no-optional-locks", "--literal-pathspecs"}:
+            args = args[1:]
+        return "diff" if args[:1] == ["diff"] else "raw"
     if cmd == "rg":
         return "matches"
     if cmd in {"pytest", "make", "tsc", "ruff"}:
@@ -35,8 +40,11 @@ def choose_view(argv: list[str]) -> str:
         "test", "build", "check", "lint", "clippy",
     }:
         return "checks"
-    if cmd.startswith("python") and args[:2] in (["-m", "pytest"], ["-m", "unittest"]):
-        return "checks"
+    if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", cmd):
+        while args and args[0] in {"-B", "-I", "-s", "-E", "-u"}:
+            args = args[1:]
+        if args[:2] in (["-m", "pytest"], ["-m", "unittest"]):
+            return "checks"
     return "raw"
 
 
@@ -57,20 +65,45 @@ def _json_rows(data: bytes, fields: list[str]) -> list[str]:
     return result
 
 
-def _checks(lines: list[str], previous: bytes | None) -> list[str]:
-    def diagnostics(rows: list[str]) -> Counter[str]:
-        return Counter(s.strip() for s in rows if DIAGNOSTIC.search(s) and not SUMMARY.search(s))
+def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
+    # Keep causes before warnings when the byte budget clips the middle.
+    causes, failures, locations, warnings = (Counter() for _ in range(4))
+    summaries = []
+    frame = ""
+    for line in lines:
+        text = line.strip()
+        if not text:
+            frame = ""
+            continue
+        if match := FRAME.match(line):
+            frame = f"{match[1]}:{match[2]}"
+        elif EXCEPTION.match(text) or (frame and re.match(r"^[\w.]+:", line)):
+            causes[f"{text} | {frame}" if frame else text] += 1
+            frame = ""
+        elif SUMMARY.search(text):
+            summaries.append(text)
+        elif WARNING.search(text):
+            warnings[text] += 1
+        elif DIAGNOSTIC.search(text):
+            failures[text] += 1
+        elif LOCATION.search(text):
+            locations[text] += 1
+    found = causes
+    for group in (failures, locations, warnings):
+        found.update(group)
+    return found, summaries[-5:]
 
-    found = diagnostics(lines)
-    summary = [s.strip() for s in lines if SUMMARY.search(s)][-5:]
+
+def _checks(lines: list[str], previous: bytes | None) -> list[str]:
+    found, summary = _diagnostics(lines)
     if previous is not None:
-        old = diagnostics(ANSI.sub("", previous.decode(errors="replace")).splitlines())
+        old, _ = _diagnostics(ANSI.sub("", previous.decode(errors="replace")).splitlines())
         added = found - old
         heading = f"{sum(added.values())} new; {sum((old - found).values())} absent vs prior log"
-        return [heading, *added.keys(), *summary]
+        return [heading, *added, *summary]
     if not found and not summary:
         return lines
-    return [f"{len(found)} distinct diagnostic lines", *found.keys(), *summary]
+    return [f"{len(found)} distinct diagnostic lines", *found, *summary]
 
 
 def _matches(lines: list[str]) -> list[str]:

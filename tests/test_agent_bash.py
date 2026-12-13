@@ -179,6 +179,22 @@ class AgentBashTests(unittest.TestCase):
                 self.assertIn("ok" if payload.startswith("{") else "Invalid", result.output)
                 self.assertEqual(result.log_file.read_text(), payload)
 
+    def test_replay_path_survives_a_client_keeping_only_the_start_of_combined_output(self) -> None:
+        runner = Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-u", "-B", str(runner), "--log-dir", tmp, "--max-bytes", "9600", "--",
+                 sys.executable, "-c", "print('noise' * 2000); print('late failure'); exit(4)"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=8, check=False,
+            )
+            self.assertEqual(result.returncode, 4)
+            log, = Path(tmp).glob("*.log")
+            self.assertIn(str(log.resolve()).encode(), result.stdout[:1024])
+            self.assertIn(b"late failure", log.read_bytes())
+            replay = subprocess.check_output(
+                [sys.executable, "-B", str(runner), "--from-log", str(log), "--max-bytes", "128"], timeout=5)
+            self.assertIn(b"late failure", replay)
+
     def test_diff_and_matches_reveal_later_files_without_full_early_results(self) -> None:
         from scripts.output_views import choose_view, format_view
         self.assertEqual(choose_view(["git diff && make"]), "raw")

@@ -301,10 +301,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    sys.stdout.write(result.output)
     if result.log_file:
+        # Clients can shorten tool results from the end at a checkpoint.
+        # Emit the replay path first even with unbuffered or very large stdout.
         label = "Truncated" if view == "raw" else f"Preview ({view})"
-        print(f"\n{label}; full output: {result.log_file}", file=sys.stderr)
+        print(f"{label}; full output: {result.log_file}", file=sys.stderr, flush=True)
+    sys.stdout.write(result.output)
     return result.return_code if result.return_code is not None else 0
 
 

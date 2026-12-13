@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .output_views import MAX_SCAN, choose_view, format_failure, format_view
+    from . import output_views as views
 else:
-    from output_views import MAX_SCAN, choose_view, format_failure, format_view
+    import output_views as views
 
 
 @dataclass(frozen=True)
@@ -110,9 +110,9 @@ def _preview(fd: int, budget: int | None, view: str, fields: list[str] | None,
     """Return the preview and whether the original log is needed for expansion."""
     size = os.fstat(fd).st_size
     if view != "raw" and budget and (size or previous is not None):
-        if size <= MAX_SCAN:
-            return format_view(os.pread(fd, size, 0), view, budget,
-                               fields=fields or [], previous=previous), True
+        if size <= views.MAX_SCAN:
+            return views.format_view(os.pread(fd, size, 0), view, budget,
+                                     fields=fields or [], previous=previous), True
         if view == "json" or previous is not None:
             return "View exceeds 4 MiB scan limit; inspect the full log."[:budget], True
     encoded = None
@@ -214,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
     parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")
     parser.add_argument("--failure", type=int, metavar="N", help="show numbered unittest failure N from --from-log")
+    parser.add_argument("--match-file", type=int, metavar="N", help="replay numbered search file N from --from-log")
+    parser.add_argument("--match-start", type=int, metavar="N", help="first file, or first hit inside --match-file")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
     parser.add_argument(
         "--log-dir", type=Path, help="directory for local stdout/stderr logs"
@@ -234,6 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.failure is not None and (not args.from_log or args.failure < 1 or args.view not in {"raw", "checks"}
                                      or args.since_log or args.fields is not None):
         parser.error("--failure needs --from-log and a positive index, without other projections")
+    matches = args.match_file is not None or args.match_start is not None
+    if matches and (not args.from_log or args.view not in {"raw", "matches"} or args.failure is not None
+                    or args.since_log or args.fields is not None or args.max_bytes < 128):
+        parser.error("match selectors require --from-log, at least 128 bytes and no other projections")
     if args.from_log:
         if command_parts or args.async_mode or args.cwd or args.log_dir:
             parser.error("--from-log cannot run a command or use execution options")
@@ -241,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--from-log needs a positive byte budget and a concrete view")
     elif not command:
         parser.error("provide a shell command after --")
-    view = choose_view(command_parts) if args.view == "auto" else args.view
+    view = views.choose_view(command_parts) if args.view == "auto" else args.view
     if args.fields is not None and view != "json":
         parser.error("--fields requires --view json")
     if args.since_log and view != "checks":
@@ -252,13 +258,16 @@ def main(argv: list[str] | None = None) -> int:
         previous = None
         if args.since_log:
             with _open_log(args.since_log) as prior:
-                previous = os.pread(prior, MAX_SCAN + 1, 0)
-            if len(previous) > MAX_SCAN:
+                previous = os.pread(prior, views.MAX_SCAN + 1, 0)
+            if len(previous) > views.MAX_SCAN:
                 raise ValueError("previous log exceeds 4 MiB scan limit")
         if args.from_log:
             with _open_log(args.from_log) as fd:
                 if args.failure is not None:
-                    output = format_failure(os.pread(fd, MAX_SCAN + 1, 0), args.failure, args.max_bytes)
+                    output = views.format_failure(os.pread(fd, views.MAX_SCAN + 1, 0), args.failure, args.max_bytes)
+                elif matches:
+                    output = views.format_matches(os.pread(fd, views.MAX_SCAN + 1, 0), args.max_bytes,
+                                                  file=args.match_file, start=args.match_start)
                 else:
                     output, _ = _preview(fd, args.max_bytes, view, fields, previous)
             sys.stdout.write(output)

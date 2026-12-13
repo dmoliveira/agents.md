@@ -180,16 +180,66 @@ def _checks(lines: list[str], previous: bytes | None, budget: int) -> list[str]:
     return [f"{len(found)} distinct diagnostic lines", *found, *summary]
 
 
-def _matches(lines: list[str]) -> list[str]:
+def _match_page(title: str, rows: list[str], start: int, budget: int) -> str:
+    """Fit complete rows, reserving the next ordinal when more remain."""
+    if not 1 <= start <= len(rows):
+        raise ValueError(f"match start unavailable ({len(rows)} rows)")
+    result = bytearray(title.encode())
+    for index in range(start - 1, len(rows)):
+        line = b"\n" + rows[index].encode()
+        more = f"\n[more: --match-start {index + 2}]".encode() if index + 1 < len(rows) else b""
+        room = budget - len(result) - len(more)
+        if len(line) > room:
+            if index == start - 1:
+                # A single huge path or hit must not prevent forward progress.
+                if room < 8:
+                    return _clip(bytes(result) + line + more, budget)
+                result.extend(line[:room - 3].decode(errors="ignore").encode() + b"...")
+            else:
+                more = f"\n[more: --match-start {index + 1}]".encode()
+            return (bytes(result) + more).decode()
+        result.extend(line)
+    return result.decode()
+
+
+def format_matches(data: bytes, budget: int, *, file: int | None = None, start: int | None = None) -> str:
+    """Group literal path:line:text hits in first-seen order. Never open a reported path."""
+    if len(data) > MAX_SCAN:
+        raise ValueError("match selection exceeds 4 MiB scan limit")
+    selecting = file is not None or start is not None
+    lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
     groups: dict[str, list[str]] = {}
     for line in lines:
         m = re.match(r"^(.+?):(\d+:.*)$", line)
         if not m:
-            return lines
+            if selecting:
+                raise ValueError("expected path:line:text matches throughout the log")
+            return _clip("\n".join(lines).encode(), budget)
         groups.setdefault(m[1], []).append(m[2])
-    return [f"{len(lines)} matches in {len(groups)} files", *(
-        f"{name} ({len(hits)}): " + " | ".join(hits[:3]) for name, hits in groups.items()
-    )]
+    if file is not None:
+        if not 1 <= file <= len(groups):
+            raise ValueError(f"match file unavailable ({len(groups)} files)")
+        name = list(groups)[file - 1]
+        hits = groups[name]
+        title = f"#{file} {name} ({len(hits)} matches)"
+        if len(title.encode()) > budget // 2:
+            title = _clip(title.encode(), budget // 2)
+        return _match_page(title, hits, 1 if start is None else start, budget)
+    title = f"{len(lines)} matches in {len(groups)} files"
+    if not groups and not selecting:
+        return _clip(title.encode(), budget)
+    samples = [f"#{i} {name} ({len(hits)}): " + " | ".join(hits[:3])
+               for i, (name, hits) in enumerate(groups.items(), 1)]
+    if len("\n".join([title, *samples]).encode()) > budget:
+        # Prefer a path index to two clipped snippets separated by a large gap.
+        title += "; --match-file N"
+        samples = [f"#{i} {name}:{hits[0].partition(':')[0]} ({len(hits)})"
+                   for i, (name, hits) in enumerate(groups.items(), 1)]
+    elif any(len(hits) > 3 for hits in groups.values()):
+        hint = "; first 3 per file, --match-file N"
+        if len("\n".join([title + hint, *samples]).encode()) <= budget:
+            title += hint
+    return _match_page(title, samples, 1 if start is None else start, budget)
 
 
 def _diff(lines: list[str]) -> list[str]:
@@ -211,14 +261,14 @@ def _diff(lines: list[str]) -> list[str]:
 
 def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
                 previous: bytes | None = None) -> str:
+    if view == "matches":
+        return format_matches(data, budget)
     if view == "json":
         rows = _json_rows(data, fields)
     else:
         lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
         if view == "diff":
             rows = _diff(lines)
-        elif view == "matches":
-            rows = _matches(lines)
         else:
             rows = _checks(lines, previous, budget)
     return _clip("\n".join(rows).encode(errors="replace"), budget)

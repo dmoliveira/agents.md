@@ -43,6 +43,7 @@ python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filen
 python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3
 python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3 --match-start 25
 python3 scripts/agent_bash.py --view checks -- make test
+python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
@@ -77,8 +78,14 @@ require at least 128 bytes and reject mixed or oversized logs. They never
 open paths mentioned in results. Avoid filenames containing newlines or
 ambiguous `:number:` separators.
 
-`diff`
-keeps headers and four change lines per hunk. `checks` prioritizes Python
+`ci` summarizes tab-separated `gh pr checks` output, including `--watch`.
+The last status for each check name and URL is shown, with failures first
+and links for failed, cancelled or pending checks. Different job URLs
+stay separate. `auto` recognizes literal `gh pr checks` arguments. A
+snapshot describes observed rows only; check the process exit status.
+Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
+
+`diff` keeps headers and four change lines per hunk. `checks` prioritizes Python
 exceptions and their innermost frames, unittest set differences, and the
 bullet list following a `: FAIL` check before warning floods.
 `--since-log` compares diagnostic lines against a prior run

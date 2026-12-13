@@ -243,6 +243,29 @@ class AgentBashTests(unittest.TestCase):
                 format_matches(bad, 128, file=file, start=start)
             self.assertNotIn("PRIVATE", str(caught.exception))
 
+    def test_ci_watch_tracks_last_state_per_job_and_retains_failure_evidence(self) -> None:
+        from scripts.output_views import choose_view, format_view
+
+        self.assertEqual(choose_view(["gh", "pr", "checks", "12", "--watch"]), "ci")
+        self.assertEqual(choose_view(["gh", "pr", "checks", "--json=name,state"]), "raw")
+        banner = b"Refreshing checks status every 10 seconds. Press Ctrl+C to quit.\n\n"
+        pending = b"build\tpending\t0\thttps://example.test/1\t\n"
+        passed = b"build\tpass\t15s\thttps://example.test/1\t\n"
+        failed = b"build\tfail\t11s\thttps://example.test/2\tcompile failed\n"
+        raw = (banner + pending) * 120 + (banner + passed + failed) * 2
+        summary = format_view(raw, "ci", 220, fields=[])
+        self.assertIn("2 checks (1 fail, 1 pass)", summary)
+        self.assertEqual(summary.count("pass build 15s"), 1)
+        self.assertIn("fail build 11s https://example.test/2 compile failed", summary)
+        self.assertNotIn("pending", summary)
+        self.assertLess(summary.index("fail build"), summary.index("pass build"))
+        recovered = format_view(failed + passed.replace(b"/1", b"/2"), "ci", 220, fields=[])
+        self.assertIn("earlier failure", recovered)
+        mixed = format_view(raw + b"gh: connection closed", "ci", 180, fields=[])
+        self.assertIn("Unrecognized CI output", mixed)
+        self.assertIn("connection closed", mixed)
+        self.assertNotIn("Last seen", mixed)
+
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,

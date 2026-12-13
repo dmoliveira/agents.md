@@ -31,6 +31,10 @@ def choose_view(argv: list[str]) -> str:
     if not argv:
         return "raw"
     cmd, args = Path(argv[0]).name, argv[1:]
+    if cmd == "gh" and args[:2] == ["pr", "checks"] and not any(
+        arg.startswith(("--json", "--jq", "--template", "--web", "-q", "-t", "-w")) for arg in args[2:]
+    ):
+        return "ci"
     if cmd == "git":
         while args and args[0] in {"--no-pager", "--no-optional-locks", "--literal-pathspecs"}:
             args = args[1:]
@@ -259,6 +263,39 @@ def _diff(lines: list[str]) -> list[str]:
     return rows or lines
 
 
+def _ci(lines: list[str]) -> list[str]:
+    """Collapse repeated gh pr checks snapshots; a new job URL is a distinct run."""
+    order = ("fail", "cancel", "pending", "skipping", "pass")
+    jobs: dict[tuple[str, str], tuple[str, str, str]] = {}
+    failed = set()
+    for line in lines:
+        if not line or re.fullmatch(r"Refreshing checks status every \d+ seconds?\. Press Ctrl\+C to quit\.", line):
+            continue
+        fields = line.split("\t", 4)
+        if len(fields) < 4 or not fields[0] or fields[1] not in order:
+            # A partial snapshot, transport error or different output format
+            # cannot safely be presented as the final state of the checks.
+            return ["Unrecognized CI output; inspect log.", *lines]
+        name, status, elapsed, link = fields[:4]
+        key = name, link
+        if status in {"fail", "cancel"}:
+            failed.add(key)
+        jobs[key] = status, elapsed, fields[4] if len(fields) > 4 else ""
+    if not jobs:
+        return ["No CI check rows; inspect log."]
+    counts = Counter(status for status, _, _ in jobs.values())
+    summary = ", ".join(f"{counts[k]} {k}" for k in order if counts[k])
+    rows = [f"Last seen: {len(jobs)} checks ({summary})"]
+    for key, (status, elapsed, detail) in sorted(jobs.items(), key=lambda pair: order.index(pair[1][0])):
+        name, link = key
+        history = " (earlier failure/cancel)" if key in failed and status not in {"fail", "cancel"} else ""
+        line = f"{status} {name} {elapsed}{history}"
+        if status in {"fail", "cancel", "pending"} or history:
+            line += f" {link} {detail}"
+        rows.append(line.rstrip())
+    return rows
+
+
 def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
                 previous: bytes | None = None) -> str:
     if view == "matches":
@@ -269,6 +306,8 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
         lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
         if view == "diff":
             rows = _diff(lines)
+        elif view == "ci":
+            rows = _ci(lines)
         else:
             rows = _checks(lines, previous, budget)
     return _clip("\n".join(rows).encode(errors="replace"), budget)

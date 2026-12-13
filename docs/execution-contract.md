@@ -81,7 +81,8 @@ ambiguous `:number:` separators.
 `ci` summarizes tab-separated `gh pr checks` output, including `--watch`.
 The last status for each check name and URL is shown, with failures first
 and links for failed, cancelled or pending checks. Different job URLs
-stay separate. `auto` recognizes literal `gh pr checks` arguments. A
+stay separate. Repeated names without job URLs are ambiguous and fall
+back to a marked preview. `auto` recognizes literal `gh pr checks` arguments. A
 snapshot describes observed rows only; check the process exit status.
 Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
 

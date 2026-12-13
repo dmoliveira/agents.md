@@ -278,6 +278,10 @@ def _ci(lines: list[str]) -> list[str]:
             return ["Unrecognized CI output; inspect log.", *lines]
         name, status, elapsed, link = fields[:4]
         key = name, link
+        if not link.strip() and key in jobs:
+            # Two providers may use the same display name. Without job URLs
+            # we cannot distinguish a state update from a different check.
+            return ["Repeated CI name without a job URL; inspect log.", *lines]
         if status in {"fail", "cancel"}:
             failed.add(key)
         jobs[key] = status, elapsed, fields[4] if len(fields) > 4 else ""

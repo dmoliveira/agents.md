@@ -265,6 +265,12 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("Unrecognized CI output", mixed)
         self.assertIn("connection closed", mixed)
         self.assertNotIn("Last seen", mixed)
+        unlinked = b"lint\tfail\t10s\t\tprovider A\nlint\tpass\t12s\t\tprovider B\n"
+        ambiguous = format_view(unlinked, "ci", 200, fields=[])
+        self.assertNotIn("Last seen", ambiguous)
+        self.assertIn("without a job URL", ambiguous)
+        self.assertIn("provider A", ambiguous)
+        self.assertIn("provider B", ambiguous)
 
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (

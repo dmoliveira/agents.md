@@ -91,3 +91,25 @@ the known task, current binding or next recommendation, not all three.
 Expand only a missing detail.
 On a stale binding or unavailable store, use Git and the handoff, report
 the discrepancy and avoid automatic writes.
+
+## Requested parallel edits
+
+Use at most two workers and keep integration, shared documentation and
+cross-cutting config with the parent. Read-only tasks may share a checkout.
+Start writers on clean, distinct task branches at the same commit. From
+the parent Git root, with `shared` set to this trusted checkout:
+
+```bash
+python3 "$shared/scripts/check_lanes.py" --lane ../parser src/parser --lane ../tests tests/parser --shared docs Makefile
+```
+
+Give each host CLI only its objective, printed base SHA, literal owned paths,
+acceptance check and the portable return format. No nested delegation.
+After both finish, run the same command with `--verify <full-base-sha>`.
+Inspect the actual diffs and integrate once, then run the combined checks.
+Stop and reconcile any mismatch before integrating. If work depends on the
+same file, serialize it from the start.
+
+The checker is an advisory snapshot, not a lock or sandbox. It checks
+committed, staged, unstaged and non-ignored new paths; ignored files and
+transient edits do not appear. It never starts agents or manages branches.

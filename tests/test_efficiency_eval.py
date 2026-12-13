@@ -107,7 +107,9 @@ class EfficiencyEvaluationTests(unittest.TestCase):
             "baseline": [row("lookup", prompt_tokens=1000, cached_prompt_tokens=800)],
             "candidate": [row("lookup", prompt_tokens=300, cached_prompt_tokens=150)],
         }
-        self.assertTrue(compare_results(data, strict_tasks=True)["passed"])
+        report = compare_results(data, strict_tasks=True)
+        self.assertTrue(report["passed"])
+        self.assertNotIn("uncached_increases", report["comparison"])
         data["candidate"] = [row("lookup", prompt_tokens=300, cached_prompt_tokens=10)]
         report = compare_results(data, compact=True, strict_tasks=True)
         self.assertEqual(report["flags"], [
@@ -117,6 +119,38 @@ class EfficiencyEvaluationTests(unittest.TestCase):
         report = compare_results(data, strict_tasks=True)
         self.assertEqual(report["flags"], [{"code": "token_regression", "token_delta": 500}])
 
+    def test_compact_explains_uncached_increases_even_when_the_total_falls(self) -> None:
+        data = {
+            "baseline": [
+                row("private-batch", prompt_tokens=3130, cached_prompt_tokens=1408),
+                row("private-reverse", prompt_tokens=3134, cached_prompt_tokens=1408),
+                row("larger"), row("mixed"), row("saved", prompt_tokens=2000),
+            ],
+            "candidate": [
+                row("saved"), row("mixed", prompt_tokens=140, cached_prompt_tokens=10),
+                row("larger", prompt_tokens=140, cached_prompt_tokens=60),
+                row("private-reverse", prompt_tokens=3020, cached_prompt_tokens=0),
+                row("private-batch", prompt_tokens=3016, cached_prompt_tokens=1280),
+            ],
+        }
+        compact = compare_results(data, compact=True, strict_tasks=True)
+        self.assertFalse(compact["passed"])
+        self.assertNotIn("private-", json.dumps(compact))
+        self.assertLess(compact["comparison"]["uncached_prompt_token_delta"], 0)
+        self.assertEqual(compact["comparison"]["uncached_increases"], {
+            "fewer_cache_reads": {"task_count": 2, "extra_tokens": 1308},
+            "prompt_growth": {"task_count": 1, "extra_tokens": 30},
+            "both": {"task_count": 1, "extra_tokens": 80},
+        })
+        full = compare_results(data)
+        self.assertEqual(full["comparison"], compact["comparison"])
+        self.assertTrue(full["passed"])
+        task = full["tasks"]["private-batch"]
+        self.assertEqual(task["candidate"]["cached_prompt_tokens"], 1280)
+        self.assertEqual(task["delta"]["prompt_tokens"], -114)
+        self.assertEqual(task["delta"]["cached_prompt_tokens"], -128)
+        self.assertEqual(task["delta"]["uncached_prompt_tokens"], 14)
+
     def test_coverage_loss_takes_precedence_over_efficiency_diagnostics(self) -> None:
         report = compare_results({
             "baseline": [row("lost"), row("new", passed=False, prompt_tokens=200)],
@@ -124,6 +158,7 @@ class EfficiencyEvaluationTests(unittest.TestCase):
         }, strict_tasks=True)
         self.assertEqual([flag["code"] for flag in report["flags"]], ["accuracy_regression"])
         self.assertNotIn("diagnostics", report)
+        self.assertNotIn("uncached_increases", report["comparison"])
 
     def test_compares_runtime_tool_lists_and_elapsed_time(self) -> None:
         report = compare_results({

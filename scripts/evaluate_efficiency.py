@@ -153,6 +153,7 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
         "passed": row["passed"],
         **{key: row[key] for key in TASK_METRICS if key in row},
         "prompt_tokens": prompt_tokens,
+        "cached_prompt_tokens": cached_prompt_tokens,
         "completion_tokens": row["completion_tokens"],
         "total_cost_usd": float(row["cost_usd"]) if row["cost_usd"] is not None else None,
         "prompt_cache_hit_rate": (
@@ -250,12 +251,27 @@ def compare_results(
         key: {} for key, enabled in monitored.items() if enabled and accuracy_maintained
     }
     task_results: dict[str, Any] = {}
+    uncached_increases: dict[str, dict[str, int]] = {}
     task_ids = baseline if compact else sorted(baseline)
     for task_id in task_ids:
         deltas = {
             key: round(candidate[task_id][key] - baseline[task_id][key], 9)
             for key in TASK_METRICS if key in baseline[task_id]
         }
+        # Uncached delta = prompt delta - cache-read delta. Group only increases
+        # so savings on other tasks cannot obscure the direction of either term.
+        for key in ("prompt_tokens", "cached_prompt_tokens"):
+            deltas[key] = candidate[task_id][key] - baseline[task_id][key]
+        if accuracy_maintained and deltas["uncached_prompt_tokens"] > 0:
+            if deltas["prompt_tokens"] <= 0:
+                source = "fewer_cache_reads"
+            elif deltas["cached_prompt_tokens"] >= 0:
+                source = "prompt_growth"
+            else:
+                source = "both"
+            group = uncached_increases.setdefault(source, {"task_count": 0, "extra_tokens": 0})
+            group["task_count"] += 1
+            group["extra_tokens"] += deltas["uncached_prompt_tokens"]
         for key, higher in increases.items():
             if deltas[key] > 0:
                 higher[task_id] = deltas[key]
@@ -286,6 +302,8 @@ def compare_results(
             },
         }
 
+    if uncached_increases:
+        comparison["uncached_increases"] = uncached_increases
     diagnostics = []
     for key, higher in increases.items():
         if not higher:

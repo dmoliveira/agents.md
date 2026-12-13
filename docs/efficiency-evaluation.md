@@ -74,6 +74,20 @@ writes. `comparison.uncached_prompt_token_delta` is candidate minus baseline.
 Inspect this alongside hit rate: a larger prompt can increase both the hit
 rate and uncached input. A lower hit rate alone never fails a comparison.
 
+When coverage is preserved, `comparison.uncached_increases` groups only
+tasks with more uncached input, even if the overall total dropped. Each
+nonempty group reports `task_count` and the sum of its `extra_tokens`:
+
+- `prompt_growth`: more prompt tokens, with equal or higher cache reads.
+- `fewer_cache_reads`: fewer cache reads, with equal or fewer prompt tokens.
+- `both`: a larger prompt and fewer cache reads.
+
+These are accounting differences, not a diagnosis of provider eviction.
+In the full report subtract `delta.cached_prompt_tokens` from
+`delta.prompt_tokens` to get `delta.uncached_prompt_tokens`. For example,
+114 fewer prompt tokens and 128 fewer cache reads mean **14 more**
+uncached tokens. Check a reversed-order pair before assigning a cause.
+
 - Losing a previously passing task is a regression even if another task improves.
 - With coverage preserved, increases in total turns, tokens, elapsed seconds
   or tool calls are flagged. A latency flag is a signal to examine variance.

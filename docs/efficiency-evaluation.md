@@ -50,6 +50,24 @@ first model request of each session, summing the parent and each worker
 once for a multi-session task. These counts are **part of** the existing
 totals. Single-turn tasks have no follow-up input.
 
+For request-level accounting, add `session_prompts` to every task on
+both sides. Use one list per session, each containing `[prompt, reads]`
+pairs in request order. For example, a single session with three turns:
+
+```json
+{
+  "task_id": "lookup", "passed": true, "turns": 3,
+  "prompt_tokens": 4800, "cached_prompt_tokens": 2800, "completion_tokens": 42,
+  "session_prompts": [[[1500, 0], [1600, 1400], [1700, 1400]]]
+}
+```
+
+Use counts only, without session IDs or prompt text. Include cache writes
+in the first number, not in reads. Keep each worker and the parent in
+separate nonempty lists. The evaluator checks request counts and token
+sums against task totals. It derives initial counts from the first pair
+of each session and checks any explicit initial counts against them.
+
 For unavailable pricing, omit `cost_usd` or use `null`. A measured `0` counts
 as priced. If an exporter uses zero as a placeholder, pass `--zero-cost-unknown`
 to treat all zero prices in both runs as unknown. For data mixing free and
@@ -98,6 +116,33 @@ prompt tokens, cache reads and uncached input. Inspect
 For example, a follow-up with 985 fewer prompt tokens but 1,152 fewer
 cache reads adds 167 uncached tokens even if startup was identical.
 The split does not change regression thresholds or exit status.
+
+With `session_prompts`, `comparison.followups` breaks the follow-up
+delta down further. Each group counts requests and those with positive
+reads on both sides. Its `prompt_tokens`, `cached_prompt_tokens` and
+`uncached_prompt_tokens` are signed deltas that sum across groups to
+the `followup` phase. The full report also includes
+`tasks.<id>.delta.followups`. Empty groups and raw request lists are omitted.
+
+- `paired`: the same follow-up position within a single-session task.
+  `lost_read_positions` counts changes from positive reads to zero;
+  `gained_read_positions` counts the reverse. The brief verdict shows
+  both when gains and losses would otherwise mask each other.
+- `extra`: trailing follow-ups on the longer side of a single-session
+  pair. Grouping happens per task before summing, even when total turns tie.
+- `multi_session`: all follow-ups for tasks with multiple sessions on
+  either side. Session order does not identify corresponding work.
+
+For example, compare the three-turn example above with
+`[[[1450, 0], [1550, 0]]]`. The brief verdict shows:
+
+```text
+Follow-ups with reads: paired 1/1 -> 0/1 (reads -1400, uncached +1350); extra 1/1 -> none (reads -1400, uncached -300)
+```
+
+Half the decrease in reads came from skipping a request. The other
+half came from zero reads on a request position present in both runs.
+Matching position alone does not establish identical content or eviction.
 
 When coverage is preserved, `comparison.uncached_increases` groups only
 tasks with more uncached input, even if the overall total dropped. Each

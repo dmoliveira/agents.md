@@ -6,7 +6,9 @@ import argparse
 import json
 import math
 import sys
+from collections import Counter
 from decimal import Decimal, InvalidOperation
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +49,33 @@ def _cost(value: Any, task_id: str) -> Decimal | None:
     if not math.isfinite(result):
         raise ValueError(f"{task_id}: cost_usd must be finite")
     return result
+
+
+def _session_prompts(sessions: Any, row: dict[str, Any], task_id: str) -> None:
+    """Validate ordered [prompt, read] counters without storing transcript data."""
+    if not isinstance(sessions, list) or not sessions:
+        raise ValueError(f"{task_id}: session_prompts must be a non-empty list")
+    turns = prompt = reads = first = first_reads = 0
+    for session in sessions:
+        if not isinstance(session, list) or not session:
+            raise ValueError(f"{task_id}: each session needs at least one request")
+        for index, pair in enumerate(session):
+            if not isinstance(pair, list) or len(pair) != 2:
+                raise ValueError(f"{task_id}: each request needs [prompt_tokens, cached_prompt_tokens]")
+            size, cached = (_non_negative_int(value, "session_prompts", task_id) for value in pair)
+            if cached > size:
+                raise ValueError(f"{task_id}: request cache reads exceed prompt tokens")
+            turns += 1
+            prompt += size
+            reads += cached
+            if index == 0:
+                first += size
+                first_reads += cached
+    if (turns, prompt, reads) != (row["turns"], row["prompt_tokens"], row["cached_prompt_tokens"]):
+        raise ValueError(f"{task_id}: session_prompts disagree with task totals")
+    if "initial_prompt_tokens" in row and (first, first_reads) != tuple(row[key] for key in INITIAL_COUNTS):
+        raise ValueError(f"{task_id}: session_prompts disagree with initial request counts")
+    row.update(session_prompts=sessions, initial_prompt_tokens=first, initial_cached_prompt_tokens=first_reads)
 
 
 def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, dict[str, Any]]:
@@ -107,6 +136,8 @@ def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, 
             if reads > first or not 0 <= later_reads <= later or (turns == 1 and later):
                 raise ValueError(f"{task_id}: initial request counts disagree with prompt totals")
             parsed[task_id].update(initial_prompt_tokens=first, initial_cached_prompt_tokens=reads)
+        if "session_prompts" in row:
+            _session_prompts(row["session_prompts"], parsed[task_id], task_id)
         if "elapsed_seconds" in row:
             seconds = row["elapsed_seconds"]
             if type(seconds) not in (float, int) or seconds < 0 or not math.isfinite(seconds):
@@ -180,6 +211,33 @@ def _phase_deltas(before: dict, after: dict) -> dict[str, dict[str, int]]:
     return {"initial": initial, "followup": followup}
 
 
+def _followup_deltas(before: list, after: list) -> dict[str, Counter]:
+    """Pair by ordinal within one task. Never align different worker sessions."""
+    single = len(before) == len(after) == 1
+    groups: dict[str, Counter] = {}
+    left = (pair for session in before for pair in session[1:])
+    right = (pair for session in after for pair in session[1:])
+    for a, b in zip_longest(left, right):
+        group = "paired" if a is not None and b is not None else "extra"
+        if not single:
+            group = "multi_session"
+        if group not in groups:
+            groups[group] = Counter()
+        counts = groups[group]
+        if group == "paired":
+            counts["lost_read_positions"] += a[1] > 0 and b[1] == 0
+            counts["gained_read_positions"] += a[1] == 0 and b[1] > 0
+        for arm, pair, sign in (("baseline", a, -1), ("candidate", b, 1)):
+            counts[f"{arm}_requests"] += int(pair is not None)
+            counts[f"{arm}_with_reads"] += int(pair is not None and pair[1] > 0)
+            if pair is not None:
+                prompt, reads = pair
+                counts["prompt_tokens"] += sign * prompt
+                counts["cached_prompt_tokens"] += sign * reads
+                counts["uncached_prompt_tokens"] += sign * (prompt - reads)
+    return groups
+
+
 def compare_results(
     data: Any, *, zero_cost_unknown: bool = False, compact: bool = False, strict_tasks: bool = False
 ) -> dict[str, Any]:
@@ -249,6 +307,10 @@ def compare_results(
             for key in INITIAL_COUNTS:
                 summary[key] = sum(row[key] for row in run.values())
         comparison["prompt_delta_by_phase"] = _phase_deltas(baseline_summary, candidate_summary)
+    measured = "session_prompts" in next(iter(baseline.values()))
+    if any(("session_prompts" in row) != measured for run in (baseline, candidate) for row in run.values()):
+        raise ValueError("session_prompts must be measured on every task in both runs")
+    followups: dict[str, Counter] = {}
     for metric in OPTIONAL_METRICS:
         if not any(metric in row for run in (baseline, candidate) for row in run.values()):
             continue
@@ -301,6 +363,13 @@ def compare_results(
         for key, higher in increases.items():
             if deltas[key] > 0:
                 higher[task_id] = deltas[key]
+        if measured:
+            positions = _followup_deltas(baseline[task_id]["session_prompts"], candidate[task_id]["session_prompts"])
+            for group, counts in positions.items():
+                # Counter addition would discard zero and negative token deltas.
+                followups.setdefault(group, Counter()).update(counts)
+            if positions and not compact:
+                deltas["followups"] = positions
         if compact:
             continue
         baseline_task = _task_summary(baseline[task_id])
@@ -333,6 +402,8 @@ def compare_results(
 
     if uncached_increases:
         comparison["uncached_increases"] = uncached_increases
+    if followups:
+        comparison["followups"] = followups
     diagnostics = []
     for key, higher in increases.items():
         if not higher:
@@ -370,6 +441,10 @@ def brief_report(report: dict[str, Any]) -> str:
             return str(run["total_cost_usd"])
         return f"unknown ({run['priced_tasks']}/{count} priced)"
 
+    def coverage(counts: dict, arm: str) -> str:
+        n = counts[f"{arm}_requests"]
+        return f"{counts[f'{arm}_with_reads']}/{n}" if n else "none"
+
     def signal(item: dict[str, Any]) -> str:
         code = item["code"]
         if "lost_task_count" in item:
@@ -402,6 +477,19 @@ def brief_report(report: dict[str, Any]) -> str:
             f"{name} {row['prompt_tokens']:+}/{row['cached_prompt_tokens']:+}/{row['uncached_prompt_tokens']:+}"
             for name, row in phases.items()
         ))
+    if followups := comparison.get("followups"):
+        parts = []
+        for group in ("paired", "extra", "multi_session"):
+            if group not in followups:
+                continue
+            counts = followups[group]
+            detail = f"{group} {coverage(counts, 'baseline')} -> {coverage(counts, 'candidate')}"
+            lost, gained = counts.get("lost_read_positions"), counts.get("gained_read_positions")
+            if lost and gained:
+                detail += f" (lost {lost}, gained {gained})"
+            parts.append(f"{detail} (reads {counts['cached_prompt_tokens']:+}, "
+                         f"uncached {counts['uncached_prompt_tokens']:+})")
+        lines.append("Follow-ups with reads: " + "; ".join(parts))
     if increases := comparison.get("uncached_increases"):
         lines.append("Uncached increases: " + "; ".join(
             f"{name} {group['task_count']} (+{group['extra_tokens']})" for name, group in sorted(increases.items())

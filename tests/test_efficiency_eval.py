@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.evaluate_efficiency import compare_results, main
+from scripts.evaluate_efficiency import brief_report, compare_results, main
 
 
 def row(
@@ -32,6 +32,74 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_fewer_requests_and_lost_reads_at_common_positions_are_separate(self) -> None:
+        before = dict(row("PRIVATE_A", turns=3, prompt_tokens=4800, cached_prompt_tokens=2800),
+                      session_prompts=[[[1500, 0], [1600, 1400], [1700, 1400]]])
+        after = dict(row("PRIVATE_A", turns=2, prompt_tokens=3000, cached_prompt_tokens=0),
+                     session_prompts=[[[1450, 0], [1550, 0]]])
+        data = {"baseline": [before], "candidate": [after]}
+        compact = compare_results(data, compact=True, strict_tasks=True)
+        full = compare_results(data, strict_tasks=True)
+        groups = compact["comparison"]["followups"]
+        self.assertEqual(groups, full["tasks"]["PRIVATE_A"]["delta"]["followups"])
+        self.assertEqual(groups["paired"]["cached_prompt_tokens"], -1400)
+        self.assertEqual(groups["paired"]["uncached_prompt_tokens"], 1350)
+        self.assertEqual(groups["extra"]["uncached_prompt_tokens"], -300)
+        self.assertEqual(compact["comparison"]["uncached_prompt_token_delta"], 1000)
+        self.assertEqual(compact["baseline"]["initial_prompt_tokens"], 1500)
+        self.assertIn("paired 1/1 -> 0/1 (reads -1400, uncached +1350)", brief_report(compact))
+        self.assertIn("extra 1/1 -> none (reads -1400, uncached -300)", brief_report(compact))
+        self.assertNotIn("PRIVATE", json.dumps(compact))
+        self.assertNotIn("session_prompts", json.dumps(full))
+        for item in (before, after):
+            del item["session_prompts"]
+        previous = compare_results(data, compact=True, strict_tasks=True)
+        self.assertEqual(compact["flags"], previous["flags"])
+        self.assertFalse(compact["passed"])
+
+    def test_aligns_within_each_task_even_when_opposing_changes_cancel(self) -> None:
+        longer = dict(row("PRIVATE_A"), session_prompts=[[[30, 10], [30, 20], [40, 20]]])
+        shorter = dict(row("PRIVATE_A", turns=2, cached_prompt_tokens=10),
+                       session_prompts=[[[30, 10], [70, 0]]])
+        data = {"baseline": [longer, dict(shorter, task_id="PRIVATE_B")],
+                "candidate": [dict(longer, task_id="PRIVATE_B"), shorter]}
+        report = compare_results(data, compact=True)
+        self.assertEqual(report["flags"][0]["code"], "task_turn_regression")
+        groups = report["comparison"]["followups"]
+        self.assertEqual(groups["paired"]["baseline_requests"], 2)
+        self.assertEqual(groups["extra"]["candidate_requests"], 1)
+        self.assertEqual(groups["extra"]["baseline_requests"], 1)
+        self.assertIn("paired 1/2 -> 1/2 (lost 1, gained 1)", brief_report(report))
+        self.assertNotIn("PRIVATE", brief_report(report))
+        for key, value in report["comparison"]["prompt_delta_by_phase"]["followup"].items():
+            self.assertEqual(sum(group[key] for group in groups.values()), value)
+
+    def test_does_not_pair_worker_sessions_with_direct_requests(self) -> None:
+        one = dict(row("direct", turns=2), session_prompts=[[[60, 20], [40, 30]]])
+        split = dict(row("direct"), session_prompts=[[[20, 10]], [[30, 0], [50, 40]]],
+                     initial_prompt_tokens=50, initial_cached_prompt_tokens=10)
+        report = compare_results({"baseline": [one], "candidate": [split]}, compact=True)
+        self.assertEqual(list(report["comparison"]["followups"]), ["multi_session"])
+        counts = report["comparison"]["followups"]["multi_session"]
+        self.assertEqual((counts["baseline_requests"], counts["candidate_requests"]), (1, 1))
+        self.assertEqual(counts["cached_prompt_tokens"], 10)
+        self.assertNotIn("lost_read_positions", counts)
+        self.assertEqual(report["comparison"]["prompt_delta_by_phase"]["initial"]["cached_prompt_tokens"], -10)
+        first = dict(row("one", turns=1), session_prompts=[[[100, 50]]])
+        self.assertNotIn("followups", compare_results({"baseline": [first], "candidate": [first]})["comparison"])
+
+    def test_rejects_malformed_partial_or_inconsistent_session_counters(self) -> None:
+        plain = dict(row("task", turns=2), initial_prompt_tokens=40, initial_cached_prompt_tokens=20)
+        good = dict(plain, session_prompts=[[[40, 20], [60, 30]]])
+        invalid = (None, [], [[], [[40, 20], [60, 30]]], [[40, 20], [60, 30]], [[[100, 50]]],
+                   [[[40, True], [60, 49]]], [[[40, 20], [60, 29]]], [[[40, 20], [61, 30]]],
+                   [[[40, 20], [60, 30, 0]]], [[[40, 20], [-1, 30]]], [[[40, 20]], [[60, 30]]],
+                   [[[50, 30], [50, 20]]], [[[40, 20], [60, 30.0]]])
+        for bad in [plain, *(dict(plain, session_prompts=v) for v in invalid),
+                    dict(row("task", turns=2), session_prompts=[[[20, 30], [80, 20]]])]:
+            with self.subTest(bad=bad), self.assertRaises((TypeError, ValueError)):
+                compare_results({"baseline": [good], "candidate": [bad]})
+
     def test_brief_explains_cache_delta_and_promotes_task_diagnostics_only_in_strict_mode(self) -> None:
         def run(name, prompt, read):
             return dict(row(name, turns=2, prompt_tokens=prompt, cached_prompt_tokens=read, cost_usd=0),

@@ -57,7 +57,8 @@ test/build argv including `python3 -B -m unittest`. Choose the view explicitly
 for a shell script or unrecognized flag combinations.
 `matches` groups `path:line:text`, showing three hits per file. `diff`
 keeps headers and four change lines per hunk. `checks` prioritizes Python
-exceptions and their innermost frames, then errors before warning floods.
+exceptions and their innermost frames, unittest set differences, and the
+bullet list following a `: FAIL` check before warning floods.
 `--since-log` compares diagnostic lines against a prior run
 of the same command. `json` shows keys or selected fields for up to 50
 objects (including `items` arrays). This is not secret filtering. Views

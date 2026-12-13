@@ -17,6 +17,9 @@ WARNING = re.compile(r"\bwarnings?\b", re.IGNORECASE)
 LOCATION = re.compile(r"^-->|(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]")
 FRAME = re.compile(r'^\s+File "(.+)", line (\d+)')
 EXCEPTION = re.compile(r"^(?:[\w.]+(?:Error|Exception|Interrupt)|Exception|SystemExit)(?::|$)")
+SET_DIFF = re.compile(r"^(?:AssertionError: )?Items in the (?:first|second) set but not the (?:second|first):$")
+SET_ITEM = re.compile(r"""^(?:b?['"]|\(|frozenset\(|(?:None|True|False|-?\d[\d.eE+-]*)$)""")
+CHECK_FAILED = re.compile(r":\s*FAIL(?:ED)?$", re.IGNORECASE)
 SUMMARY = re.compile(
     r"^(?:Ran \d+ tests?|OK\b|FAILED \((?:failures|errors)=|Tests?:|Test Suites?:|test result:|# (?:tests|pass|fail))"
     r"|(?<!\d)\d+ (?:passed|failed|skipped|errors?)\b", re.IGNORECASE
@@ -70,8 +73,19 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
     causes, failures, locations, warnings = (Counter() for _ in range(4))
     summaries = []
     frame = ""
-    for line in lines:
+    bullets = set_diff = False
+    for index, line in enumerate(lines):
         text = line.strip()
+        # A status or exception alone may omit the entire actionable detail.
+        # Keep each item separate so --since-log can isolate a new one.
+        if bullets and text.startswith("- "):
+            causes[text] += 1
+            continue
+        bullets = False
+        if set_diff and (SET_DIFF.match(text) or SET_ITEM.match(text)):
+            causes[text] += 1
+            continue
+        set_diff = False
         if not text:
             frame = ""
             continue
@@ -79,7 +93,11 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
             frame = f"{match[1]}:{match[2]}"
         elif EXCEPTION.match(text) or (frame and re.match(r"^[\w.]+:", line)):
             causes[f"{text} | {frame}" if frame else text] += 1
+            set_diff = bool(SET_DIFF.match(text))
             frame = ""
+        elif CHECK_FAILED.search(text) and index + 1 < len(lines) and lines[index + 1].lstrip().startswith("- "):
+            causes[text] += 1
+            bullets = True
         elif SUMMARY.search(text):
             summaries.append(text)
         elif WARNING.search(text):

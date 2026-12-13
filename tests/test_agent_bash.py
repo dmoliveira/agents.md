@@ -15,6 +15,31 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_check_details_survive_fixture_noise_and_compare_item_by_item(self) -> None:
+        from scripts.output_views import format_view
+
+        noise = "".join(f"error: expected failure in test fixture {i}\n" for i in range(200))
+        check = "reachability: FAIL\n- unreachable script: scripts/orphan.py\n"
+        assertion = (
+            '  File "tests/test_make.py", line 72, in test_targets\n'
+            "AssertionError: Items in the first set but not the second:\n'old'\n"
+            "Items in the second set but not the first:\n'new'\n"
+        )
+        data = (noise + check + "other text\n- unrelated\n" + assertion + "\n'not an item'\n").encode()
+        preview = format_view(data, "checks", 480, fields=[])
+        self.assertIn("reachability: FAIL\n- unreachable script: scripts/orphan.py", preview)
+        self.assertIn("tests/test_make.py:72", preview)
+        self.assertIn("'new'", preview)
+        full = format_view(data, "checks", len(data), fields=[])
+        self.assertNotIn("unrelated", full)
+        self.assertNotIn("not an item", full)
+        newer = data.replace(b"'new'", b"'new'\n'lean-refresh'").replace(b"orphan.py", b"added.py")
+        delta = format_view(newer, "checks", 200, fields=[], previous=data)
+        self.assertIn("2 new; 1 absent", delta)
+        self.assertIn("scripts/added.py", delta)
+        self.assertIn("'lean-refresh'", delta)
+        self.assertNotIn("'old'", delta)
+
     def test_replay_prioritizes_traceback_cause_and_compiler_error_over_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

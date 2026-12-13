@@ -64,6 +64,67 @@ class EfficiencyEvaluationTests(unittest.TestCase):
         })
         self.assertEqual(report["flags"], [{"code": "token_regression", "token_delta": 40}])
 
+    def test_strict_cli_finds_redistributed_work_without_disclosing_task_names(self) -> None:
+        data = {
+            "baseline": [
+                dict(row("savings", prompt_tokens=900), elapsed_seconds=5.5, tool_calls=5),
+                dict(row("private-case"), elapsed_seconds=1.1, tools=["read"]),
+            ],
+            "candidate": [
+                dict(row("private-case", prompt_tokens=140, cached_prompt_tokens=10),
+                     elapsed_seconds=1.3, tools=["read", "read"]),
+                dict(row("savings"), elapsed_seconds=1.0, tool_calls=1),
+            ],
+        }
+        default = compare_results(data)
+        self.assertTrue(default["passed"])
+        self.assertLess(default["comparison"]["uncached_prompt_token_delta"], 0)
+        strict = compare_results(data, strict_tasks=True)
+        self.assertFalse(strict["passed"])
+        self.assertEqual(default["diagnostics"], strict["flags"])
+        self.assertEqual(strict["flags"], [
+            {"code": "task_token_regression", "token_deltas": {"private-case": 40}},
+            {"code": "task_uncached_prompt_regression", "uncached_prompt_token_deltas": {"private-case": 80}},
+            {"code": "task_latency_regression", "elapsed_seconds_deltas": {"private-case": 0.2}},
+            {"code": "task_tool_call_regression", "tool_call_deltas": {"private-case": 1}},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "paired.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = main(["--input", str(path), "--compact", "--strict-tasks", "--zero-cost-unknown"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("private-case", output.getvalue())
+        self.assertNotIn("savings", output.getvalue())
+        flags = json.loads(output.getvalue())["flags"]
+        self.assertEqual([f["code"] for f in flags], [f["code"] for f in strict["flags"]])
+        self.assertEqual(flags[1]["max_uncached_prompt_token_delta"], 80)
+        self.assertEqual(flags[2]["max_elapsed_seconds_delta"], 0.2)
+
+    def test_cache_regression_uses_absolute_non_reads_and_avoids_duplicate_total_flags(self) -> None:
+        data = {
+            "baseline": [row("lookup", prompt_tokens=1000, cached_prompt_tokens=800)],
+            "candidate": [row("lookup", prompt_tokens=300, cached_prompt_tokens=150)],
+        }
+        self.assertTrue(compare_results(data, strict_tasks=True)["passed"])
+        data["candidate"] = [row("lookup", prompt_tokens=300, cached_prompt_tokens=10)]
+        report = compare_results(data, compact=True, strict_tasks=True)
+        self.assertEqual(report["flags"], [
+            {"code": "task_uncached_prompt_regression", "task_count": 1, "max_uncached_prompt_token_delta": 90},
+        ])
+        data["candidate"] = [row("lookup", prompt_tokens=1500, cached_prompt_tokens=1300)]
+        report = compare_results(data, strict_tasks=True)
+        self.assertEqual(report["flags"], [{"code": "token_regression", "token_delta": 500}])
+
+    def test_coverage_loss_takes_precedence_over_efficiency_diagnostics(self) -> None:
+        report = compare_results({
+            "baseline": [row("lost"), row("new", passed=False, prompt_tokens=200)],
+            "candidate": [row("new"), row("lost", passed=False, prompt_tokens=200)],
+        }, strict_tasks=True)
+        self.assertEqual([flag["code"] for flag in report["flags"]], ["accuracy_regression"])
+        self.assertNotIn("diagnostics", report)
+
     def test_compares_runtime_tool_lists_and_elapsed_time(self) -> None:
         report = compare_results({
             "baseline": [dict(row("a"), elapsed_seconds=0.1, tools=["read"])],

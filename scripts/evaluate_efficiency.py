@@ -11,6 +11,15 @@ from pathlib import Path
 from typing import Any
 
 OPTIONAL_METRICS = ("elapsed_seconds", "tool_calls")
+# Task field -> (delta label, regression code). Cache reads can vary even
+# between identical requests, so compare absolute non-read input, not hit rate.
+TASK_METRICS = {
+    "turns": ("turn", "task_turn_regression"),
+    "total_tokens": ("token", "task_token_regression"),
+    "uncached_prompt_tokens": ("uncached_prompt_token", "task_uncached_prompt_regression"),
+    "elapsed_seconds": ("elapsed_seconds", "task_latency_regression"),
+    "tool_calls": ("tool_call", "task_tool_call_regression"),
+}
 
 
 def _non_negative_int(value: Any, field: str, task_id: str) -> int:
@@ -86,6 +95,8 @@ def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, 
             "turns": turns,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
             "cached_prompt_tokens": cached_prompt_tokens,
             "cost_usd": None if zero_cost_unknown and cost == 0 else cost,
         }
@@ -140,12 +151,9 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
     cached_prompt_tokens = row["cached_prompt_tokens"]
     return {
         "passed": row["passed"],
-        "turns": row["turns"],
-        **{key: row[key] for key in OPTIONAL_METRICS if key in row},
+        **{key: row[key] for key in TASK_METRICS if key in row},
         "prompt_tokens": prompt_tokens,
         "completion_tokens": row["completion_tokens"],
-        "total_tokens": prompt_tokens + row["completion_tokens"],
-        "uncached_prompt_tokens": prompt_tokens - cached_prompt_tokens,
         "total_cost_usd": float(row["cost_usd"]) if row["cost_usd"] is not None else None,
         "prompt_cache_hit_rate": (
             round(cached_prompt_tokens / prompt_tokens, 6) if prompt_tokens else None
@@ -154,7 +162,7 @@ def _task_summary(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def compare_results(
-    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False
+    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False, strict_tasks: bool = False
 ) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("input must be a JSON object with baseline and candidate lists")
@@ -230,13 +238,27 @@ def compare_results(
                 f"{metric}_delta": delta,
             })
 
+    # Avoid duplicating aggregate flags. Non-read input has no aggregate
+    # flag, so always expose individual increases regardless of the sum.
+    monitored = {
+        "turns": not turns_increased,
+        "total_tokens": token_delta <= 0,
+        "uncached_prompt_tokens": True,
+        **{key: comparison.get(f"{key}_increased") is False for key in OPTIONAL_METRICS},
+    }
+    increases: dict[str, dict[str, int | float]] = {
+        key: {} for key, enabled in monitored.items() if enabled and accuracy_maintained
+    }
     task_results: dict[str, Any] = {}
-    hidden_increases = {}
     task_ids = baseline if compact else sorted(baseline)
     for task_id in task_ids:
-        turn_delta = candidate[task_id]["turns"] - baseline[task_id]["turns"]
-        if accuracy_maintained and not turns_increased and turn_delta > 0:
-            hidden_increases[task_id] = turn_delta
+        deltas = {
+            key: round(candidate[task_id][key] - baseline[task_id][key], 9)
+            for key in TASK_METRICS if key in baseline[task_id]
+        }
+        for key, higher in increases.items():
+            if deltas[key] > 0:
+                higher[task_id] = deltas[key]
         if compact:
             continue
         baseline_task = _task_summary(baseline[task_id])
@@ -249,17 +271,7 @@ def compare_results(
             "baseline": baseline_task,
             "candidate": candidate_task,
             "delta": {
-                **{
-                    key: round(candidate_task[key] - baseline_task[key], 9)
-                    for key in OPTIONAL_METRICS if key in baseline_task
-                },
-                "turns": turn_delta,
-                "uncached_prompt_tokens": (
-                    candidate_task["uncached_prompt_tokens"] - baseline_task["uncached_prompt_tokens"]
-                ),
-                "total_tokens": (
-                    candidate_task["total_tokens"] - baseline_task["total_tokens"]
-                ),
+                **deltas,
                 "total_cost_usd": (
                     round(float(candidate_cost - baseline_cost), 8)
                     if baseline_cost is not None and candidate_cost is not None
@@ -274,12 +286,17 @@ def compare_results(
             },
         }
 
-    if hidden_increases:
+    diagnostics = []
+    for key, higher in increases.items():
+        if not higher:
+            continue
+        label, code = TASK_METRICS[key]
         details = (
-            {"task_count": len(hidden_increases), "max_turn_delta": max(hidden_increases.values())}
-            if compact else {"turn_deltas": hidden_increases}
+            {"task_count": len(higher), f"max_{label}_delta": max(higher.values())}
+            if compact else {f"{label}_deltas": higher}
         )
-        flags.append({"code": "task_turn_regression", **details})
+        destination = flags if strict_tasks or key == "turns" else diagnostics
+        destination.append({"code": code, **details})
 
     return {
         "baseline": baseline_summary,
@@ -287,6 +304,7 @@ def compare_results(
         **({} if compact else {"tasks": task_results}),
         "comparison": comparison,
         "flags": flags,
+        **({"diagnostics": diagnostics} if diagnostics else {}),
         "passed": not flags,
     }
 
@@ -304,10 +322,15 @@ def main(argv: list[str] | None = None) -> int:
         "--compact", action="store_true",
         help="show totals and regression counts without per-task results or IDs",
     )
+    parser.add_argument(
+        "--strict-tasks", action="store_true",
+        help="fail on per-task increases in tokens, uncached input, elapsed time or tool calls",
+    )
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
-        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact)
+        report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact,
+                                 strict_tasks=args.strict_tasks)
     except (OSError, OverflowError, TypeError, ValueError) as error:
         print(f"efficiency-eval: {error}", file=sys.stderr)
         return 2

@@ -53,12 +53,13 @@ unpriced tasks, use explicit `0` and `null` without the flag.
 
 ```bash
 python3 scripts/evaluate_efficiency.py --input results.json
+python3 scripts/evaluate_efficiency.py --strict-tasks --compact --input results.json
 ```
 
 Add `--compact` for a single-line summary without task IDs or per-task
 results. It keeps the same totals, pricing coverage, regression codes and
-exit status. Accuracy losses use `lost_task_count`; hidden turn increases
-use `task_count` and `max_turn_delta`. Rerun without the flag to locate
+exit status. Accuracy losses use `lost_task_count`; individual increases
+use `task_count` and a maximum (e.g. `max_turn_delta`). Rerun without `--compact` to locate
 the affected tasks. Both views support `--zero-cost-unknown`.
 
 The report compares accuracy, turns, tokens, dollar cost, weighted prompt-cache hit rate,
@@ -71,7 +72,7 @@ Include cache reads and writes in `prompt_tokens` and **only reads** in
 `cached_prompt_tokens`. `uncached_prompt_tokens` is the difference, including
 writes. `comparison.uncached_prompt_token_delta` is candidate minus baseline.
 Inspect this alongside hit rate: a larger prompt can increase both the hit
-rate and uncached input. This diagnostic does not change the exit policy.
+rate and uncached input. A lower hit rate alone never fails a comparison.
 
 - Losing a previously passing task is a regression even if another task improves.
 - With coverage preserved, increases in total turns, tokens, elapsed seconds
@@ -81,6 +82,24 @@ rate and uncached input. This diagnostic does not change the exit policy.
   1 → 2 on B saves one turn overall but flags B (+1). `turns_increased` still
   describes the aggregate. A rising total produces only the existing
   `turn_count_regression` turn flag.
+
+With coverage preserved, `diagnostics` lists per-task increases in total
+tokens, elapsed time and tool calls when savings elsewhere hide them.
+It also reports every increase in uncached input. A task with 100 more
+prompt tokens and 150 more cache reads **saves** 50 uncached tokens.
+`--strict-tasks` promotes these diagnostics to failing flags:
+
+| Code | Full report detail |
+| --- | --- |
+| `task_token_regression` | `token_deltas` |
+| `task_uncached_prompt_regression` | `uncached_prompt_token_deltas` |
+| `task_latency_regression` | `elapsed_seconds_deltas` |
+| `task_tool_call_regression` | `tool_call_deltas` |
+
+The full report maps IDs to positive deltas. A rising aggregate produces
+its existing flag instead of a second flag for the same metric. Cache
+and timing can vary between runs: inspect the affected pair before
+attributing a change to the harness. Turn and accuracy checks always apply.
 
 Exit codes: `0` no flagged regression, `1` regression, `2` invalid input.
 

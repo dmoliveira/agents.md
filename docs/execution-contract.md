@@ -13,7 +13,7 @@ Use one Bash tool or direct Python/TypeScript Code Mode for file reads and write
 The execution interface accepts a command, `timeout`, and `async`:
 
 - Normal completion returns command output and the exit status. The reference runner combines stdout and stderr.
-- The CLI previews the beginning and end of larger results within 12,000 bytes and reports the private full log path on stderr. `--max-bytes N` changes the total preview budget, including the omission marker; `0` opts into full raw output. A single quoted string runs as a Bash script; separate arguments preserve their literal values.
+- The CLI previews the beginning and end of larger results within 12,000 bytes. It emits the private log path on stderr first, so clients combining the streams can keep it even if they later shorten the preview. `--max-bytes N` changes the preview budget, including the omission marker; `0` opts into full raw output. A single quoted string runs as a Bash script; separate arguments preserve their literal values.
 - `async=true` starts the process detached and returns immediately.
 - If `timeout` expires, detach the still-running process instead of killing it.
 - A detached result includes its PID and an absolute local log path containing stdout and stderr. The agent can inspect that file later with Bash.

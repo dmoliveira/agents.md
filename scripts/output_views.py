@@ -20,6 +20,7 @@ EXCEPTION = re.compile(r"^(?:[\w.]+(?:Error|Exception|Interrupt)|Exception|Syste
 SET_DIFF = re.compile(r"^(?:AssertionError: )?Items in the (?:first|second) set but not the (?:second|first):$")
 SET_ITEM = re.compile(r"""^(?:b?['"]|\(|frozenset\(|(?:None|True|False|-?\d[\d.eE+-]*)$)""")
 CHECK_FAILED = re.compile(r":\s*FAIL(?:ED)?$", re.IGNORECASE)
+RECOVERY = re.compile(r"^(?:Partial failure; full log|(?:Truncated|Preview \([a-z]+\)); full output): \S")
 SUMMARY = re.compile(
     r"^(?:Ran \d+ tests?|OK\b|FAILED \((?:failures|errors)=|Tests?:|Test Suites?:|test result:|# (?:tests|pass|fail))"
     r"|(?<!\d)\d+ (?:passed|failed|skipped|errors?)\b", re.IGNORECASE
@@ -161,6 +162,31 @@ def _consistent_verdict(status: str, counts: Counter[str]) -> bool:
     return all(str(counts[key]) == reported.get(key, "0") for key in ("failures", "errors", "unexpected successes"))
 
 
+def _report_footer(lines: list[str], blocks: list[tuple[int, int]], unexpected: list[str],
+                   end: int | None) -> tuple[str, str] | None:
+    if end is None or end + 3 >= len(lines) or lines[end + 2]:
+        return None
+    ran, status = lines[end + 1], lines[end + 3]
+    if not re.fullmatch(r"Ran \d+ tests? in \d+(?:\.\d+)?s", ran):
+        return None
+    counts = Counter("failures" if lines[start].startswith("FAIL: ") else "errors" for start, _ in blocks)
+    counts["unexpected successes"] = len(unexpected)
+    return (ran, status) if _consistent_verdict(status, counts) else None
+
+
+def _failure_title(number: int, line: str) -> str:
+    # Keep subtest parameters after the repeated qualified method name.
+    title = re.sub(r"^((?:FAIL|ERROR): (\w+)) \([^()]+\.\2\)", r"\1", line)
+    return f"#{number} {title}"
+
+
+def _failure_details(body: list[str]) -> tuple[list[str], str]:
+    frames = {}
+    found, _ = _diagnostics(body, frames=frames)
+    found.pop("Traceback (most recent call last):", None)
+    return list(found), frames.get(next(iter(found), ""), "")
+
+
 def _failure_page(rows: list[str], details: dict[int, list[str]], start: int, budget: int) -> list[str]:
     title = f"Unittest index ({len(details)}); --failure N"
     # When possible include a single suite's totals. Never attribute the
@@ -235,19 +261,11 @@ def _unittest(lines: list[str], budget: int, *, index_start: int | None = None) 
     details = {}
     locations = set()
     for blocks, unexpected, end in _unittest_reports(lines):
-        if end is None or end + 3 >= len(lines) or lines[end + 2]:
-            return unavailable()
-        ran, status = lines[end + 1], lines[end + 3]
-        if not re.fullmatch(r"Ran \d+ tests? in \d+(?:\.\d+)?s", ran):
-            return unavailable()
-        counts = Counter("failures" if lines[start].startswith("FAIL: ") else "errors" for start, _ in blocks)
-        counts["unexpected successes"] = len(unexpected)
-        if not _consistent_verdict(status, counts):
+        footer = _report_footer(lines, blocks, unexpected, end)
+        if not footer:
             return unavailable()
         for start, stop in blocks:
-            # Keep subtest parameters after the repeated qualified method name.
-            title = re.sub(r"^((?:FAIL|ERROR): (\w+)) \([^()]+\.\2\)", r"\1", lines[start])
-            rows.append(f"#{len(details) + 1} {title}")
+            rows.append(_failure_title(len(details) + 1, lines[start]))
             if index_start is not None:
                 details[len(rows) - 1] = []
                 continue
@@ -256,12 +274,9 @@ def _unittest(lines: list[str], budget: int, *, index_start: int | None = None) 
                 if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
                     break
                 body.append(line)
-            frames = {}
-            found, _ = _diagnostics(body, frames=frames)
-            found.pop("Traceback (most recent call last):", None)
-            locations.add(frames.get(next(iter(found), ""), ""))
-            details[len(rows) - 1] = list(found)
-        rows.extend([*unexpected, ran, status])
+            details[len(rows) - 1], frame = _failure_details(body)
+            locations.add(frame)
+        rows.extend([*unexpected, *footer])
     if len(rows) == 1:
         return unavailable()
     if index_start is not None:
@@ -288,40 +303,139 @@ def format_failure(data: bytes, number: int, budget: int, *, index: bool = False
     return _clip(f"#{number}/{len(blocks)} {body}".encode(), budget)
 
 
+def _recovery(lines: list[str], budget: int) -> list[str]:
+    """Preserve complete nested log references as text. Never open reported paths."""
+    rows = []
+    omitted = False
+    for line in dict.fromkeys(s for s in lines if RECOVERY.match(s)):
+        size = len(line.encode()) + 1
+        if size > budget:
+            omitted = True
+            continue
+        rows.append(line)
+        budget -= size
+    if omitted and (not rows or budget >= len("[log path omitted]\n")):
+        rows.append("[log path omitted]")
+    return rows
+
+
+def _extra_checks(other: list[str], room: int, *, crowded: bool = False) -> list[str]:
+    """In a crowded report skip oversized diagnostics and defer warnings."""
+    rows = []
+    for text in other:
+        size = len(text.encode()) + 1
+        if crowded and WARNING.search(text):
+            continue
+        if size <= room - 4:  # Reserve a newline and an omission marker.
+            rows.append(text)
+            room -= size
+        elif not crowded:
+            break
+    if len(rows) < len(other) and (room >= 4 or not crowded):
+        rows.append("...")
+    return rows
+
+
+def _row_cost(rows) -> int:
+    """UTF-8 space needed for rows adjacent to another section."""
+    return sum(len(line.encode()) + 1 for line in rows)
+
+
+def _short_frames(details: dict[int, list[str]], frames: dict[int, str], space: int,
+                  reserve: int, *, nested: bool) -> tuple[dict[int, list[str]], int]:
+    """Abbreviate only known locations, never text resembling one inside an exception."""
+    for i, frame in frames.items():
+        directory, _, name = frame.rpartition("/")
+        if len(directory) > len("..."):
+            details[i][0] = details[i][0].removesuffix(frame) + ".../" + name
+    if nested:
+        return details, reserve  # Keep space for independent errors from the outer build.
+
+    # Prefer every primary exception to incidental fixture output if they
+    # fit. Never split a multiline set difference.
+    primary = {i: block[:1] if frames[i] and not SET_DIFF.match(block[0].partition(" | ")[0])
+               else block for i, block in details.items()}
+    spare = space - sum(map(_row_cost, primary.values()))
+    if spare < 0:
+        return details, reserve
+    reserve = min(reserve, spare)
+    if sum(map(_row_cost, details.values())) > space - reserve:
+        return primary, reserve
+    return details, reserve
+
+
+def _mixed_checks(lines: list[str], reports: list, blocks: list[tuple[int, int]], budget: int) -> list[str]:
+    heading = f"{len(blocks)} unittest failure blocks; replay with --failure N"
+    rows = [heading]
+    details = {}
+    frames = {}
+    outside = []
+    last = 0
+    for number, (start, end) in enumerate(blocks, 1):
+        outside.extend(lines[last:start - 1])
+        last = end
+        details[number], frames[number] = _failure_details(lines[start + 1:end])
+        rows.append(f"#{number} {lines[start].partition(' (')[0]}")
+        rows.extend(details[number])
+    outside.extend(lines[last:])
+    other, summary = _diagnostics(outside)
+    paths = _recovery(outside, budget // 2)
+    other = [text for text in other if not paths or not RECOVERY.match(text)]
+    available = budget - _row_cost(paths + summary)
+    room = available - len("\n".join(rows).encode())
+    if not paths and (len(blocks) == 1 or room >= _row_cost(other) + 4):
+        return [*rows, *_extra_checks(other, room), *summary]
+
+    # Verbose unittest progress repeats the qualified name of each failure.
+    # Match the actual titles, not unrelated build steps ending in "... FAIL".
+    if any(text.endswith((" ... FAIL", " ... ERROR")) for text in other):
+        progress = set()
+        for start, _ in blocks:
+            kind, _, name = lines[start].partition(": ")
+            progress.add(f"{name} ... {kind}")
+        other = [text for text in other if text not in progress]
+
+    # When space is tight, give independent errors up to a third of the
+    # remaining space, keeping at least one index page for the test report.
+    reserve = max(room, min(available - 128, available // 3))
+    crowded = reserve > room
+    complete = len(blocks) > 1 and all(_report_footer(lines, *report) for report in reports)
+    if complete:
+        # Reuse the compact index, including captured diagnostics. Only
+        # advertise --failure-start for reports the index can actually open.
+        titles = [f"{len(blocks)} unittest blocks; --failure N"]
+        titles.extend(_failure_title(i, lines[start]) for i, (start, _) in enumerate(blocks, 1))
+        locations = set(frames.values())
+        if len(locations) > 1 and crowded:
+            space = available - len("\n".join(titles).encode())
+            details, reserve = _short_frames(details, frames, space, reserve, nested=bool(paths))
+    priority = _extra_checks(other, reserve, crowded=crowded)
+    available -= _row_cost(priority)
+    if available < 1:
+        return [*paths, *rows, *summary]
+    if complete:
+        rows = _fit_unittest(titles, details, locations, available)
+    body = _clip("\n".join(rows).encode(), available)
+    return [*paths, *priority, *summary, body]
+
+
 def _checks(lines: list[str], previous: bytes | None, budget: int) -> list[str]:
     # Number only the presentation, never the comparison keys. A rerun may
     # change the order or remove an earlier test without changing the cause.
-    blocks = _unittest_blocks(lines) if previous is None else []
+    reports = list(_unittest_reports(lines)) if previous is None else []
+    blocks = [block for group, _, _ in reports for block in group]
     if blocks:
-        rows = [f"{len(blocks)} unittest failure blocks; replay with --failure N"]
-        outside = []
-        last = 0
-        for number, (start, end) in enumerate(blocks, 1):
-            outside.extend(lines[last:start - 1])
-            last = end
-            found, _ = _diagnostics(lines[start + 1:end])
-            found.pop("Traceback (most recent call last):", None)
-            # The title normally repeats the test method in its qualified ID.
-            rows.append(f"#{number} {lines[start].partition(' (')[0]}")
-            rows.extend(found)
-        outside.extend(lines[last:])
-        other, summary = _diagnostics(outside)
-        # Don't let noise from passing tests force an otherwise complete
-        # failure index through the head/tail clipper.
-        room = budget - len("\n".join([*rows, *summary]).encode()) - len(b"\n...")
-        for text in other:
-            room -= len(text.encode()) + 1
-            if room < 0:
-                rows.append("...")
-                break
-            rows.append(text)
-        return [*rows, *summary]
+        return _mixed_checks(lines, reports, blocks, budget)
     found, summary = _diagnostics(lines)
     if previous is not None:
         old, _ = _diagnostics(ANSI.sub("", previous.decode(errors="replace")).splitlines())
         added = found - old
         heading = f"{sum(added.values())} new; {sum((old - found).values())} absent vs prior log"
         return [heading, *added, *summary]
+    paths = _recovery(lines, budget // 2)
+    if paths:
+        body = found if found or summary else lines
+        return [*paths, *(text for text in body if not RECOVERY.match(text)), *summary]
     if not found and not summary:
         return lines
     return [f"{len(found)} distinct diagnostic lines", *found, *summary]

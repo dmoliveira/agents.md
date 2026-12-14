@@ -65,6 +65,19 @@ within the byte budget. Numbers refer only to that log. Missing blocks,
 an incomplete report or a log over 4 MiB return an error without printing
 the raw log. `--since-log` compares unnumbered diagnostics.
 
+For a mixed build, `checks` puts nested `Partial failure; full log:`,
+`Truncated; full output:` and `Preview (…); full output:` lines first.
+It treats them as text and never follows them. Complete references share
+up to half of the byte budget. If a path is omitted, read the original
+with a larger budget. The outer log can contain a clipped copy of an
+inner report. Select the inner log explicitly for the original numbering.
+
+In crowded reports, `checks` reserves room for separate setup and cleanup
+errors, skips duplicate verbose test names and can shorten locations to
+`.../file:line`. It favors failure titles over traceback detail. Follow
+`--failure-start N` on the same log if offered, or request `--failure N`
+for an exception and its complete location with a larger budget.
+
 When fixtures print errors of their own, use `--view unittest` for the
 Python test reports alone. It keeps the same failure numbers, subtest
 parameters, exceptions, locations and run totals within the byte budget.

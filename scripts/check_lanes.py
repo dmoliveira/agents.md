@@ -8,6 +8,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+MAX_WORKERS = 8
 GIT_OVERRIDES = {
     "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
@@ -73,8 +74,8 @@ def snapshot(root: Path) -> tuple[str, bytes, set[Path]]:
 
 
 def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None) -> str:
-    if not 1 <= len(lanes) <= 2:
-        raise ValueError("use one or two workers")
+    if not 1 <= len(lanes) <= MAX_WORKERS:
+        raise ValueError(f"use 1 to {MAX_WORKERS} workers")
     # An inherited index can make all worktrees appear to have the parent's
     # staged content. Don't silently choose between two different snapshots.
     if GIT_OVERRIDES.intersection(os.environ):
@@ -126,7 +127,8 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", nargs="+", action="append", required=True, help="WORKTREE PATH [PATH ...]")
+    parser.add_argument("--lane", nargs="+", action="append", required=True,
+                        help=f"WORKTREE PATH [PATH ...], repeat for up to {MAX_WORKERS} writers")
     parser.add_argument("--shared", nargs="+", default=[], help="extra parent-owned paths")
     parser.add_argument("--verify", metavar="BASE_SHA", help="check resulting diffs against preflight SHA")
     args = parser.parse_args()

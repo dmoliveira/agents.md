@@ -18,6 +18,31 @@ def git(where, *argv, check=True):
 
 
 class LanesTest(unittest.TestCase):
+    def test_eight_writers_checked_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            parent = root / "parent"
+            parent.mkdir()
+            git(parent, "init", "-b", "main")
+            git(parent, "commit", "--allow-empty", "-m", "fixture")
+            lanes = []
+            for number in range(1, 9):
+                worker = root / f"worker-{number}"
+                git(parent, "worktree", "add", "-b", worker.name, str(worker))
+                lanes.append([str(worker), f"area-{number}"])
+            base = git(parent, "rev-parse", "HEAD").stdout.decode().strip()
+            check(parent, lanes, ["docs"], None)
+            with self.assertRaisesRegex(ValueError, "overlapping"):
+                check(parent, lanes[:-1] + [[lanes[-1][0], "area-1/nested"]], ["docs"], None)
+            with self.assertRaisesRegex(ValueError, "1 to 8"):
+                check(parent, lanes + [[str(root / "ninth"), "area-9"]], [], None)
+            for directory, owned in lanes:
+                (Path(directory) / owned).touch()
+            self.assertIn("changed=1,1,1,1,1,1,1,1", check(parent, lanes, ["docs"], base))
+            (Path(lanes[-1][0]) / "area-1").touch()
+            with self.assertRaisesRegex(ValueError, "worker 8: .*out-of-scope"):
+                check(parent, lanes, ["docs"], base)
+
     def test_snapshot_preserves_literal_paths_and_rejects_unmerged_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()

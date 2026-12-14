@@ -15,6 +15,109 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_crowded_checks_retain_the_nested_log_build_errors_and_subtest_index(self) -> None:
+        import re
+
+        class Inventory(unittest.TestCase):
+            def test_profiles(self):
+                for name in ("mail", "docs", "nav", "build", "sync", "links", "app"):
+                    with self.subTest(profile=name):
+                        self.assertSetEqual({f"new-{name}"}, {f"old-{name}"})
+
+        stream = io.StringIO()
+        unittest.TextTestRunner(stream=stream, verbosity=2).run(Inventory("test_profiles"))
+        path = "Partial failure; full log: /tmp/équipe A/check.log"
+        build = "src/setup.c:71: error: missing header"
+        cleanup = "error: cleanup failed"
+        noise = "".join(f"warning: deprecated name {i}\n" for i in range(80))
+        data = (noise + build + "\n" + path + "\n" + stream.getvalue() + cleanup + "\naudit ... FAIL\n").encode()
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            log = Path(tmp) / "build.log"
+            log.write_bytes(data)
+
+            def replay(budget, *args):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(["--from-log", str(log), "--max-bytes", str(budget), *args]), 0)
+                self.assertLessEqual(len(out.getvalue().encode()), budget)
+                return out.getvalue()
+
+            compact = replay(1200, "--view", "checks")
+            page = replay(400, "--view", "checks")
+            for text in (compact, page):
+                self.assertTrue(text.startswith(path + "\n"))
+                self.assertEqual(text.count(path), 1)
+                self.assertIn(build, text)
+                self.assertIn(cleanup, text)
+                self.assertIn("FAILED (failures=7)", text)
+            self.assertIn("#4 FAIL: test_profiles (profile='build')", compact)
+            self.assertIn("first only:\n'new-build'\nsecond only:\n'old-build'", compact)
+            self.assertIn("audit ... FAIL", compact)
+            self.assertNotIn("Inventory.test_profiles)", compact)
+            ids = re.findall(r"(?m)^#(\d+) FAIL:", page)
+            cursor = re.search(r"\[more: --failure-start (\d+)\]$", page)
+            self.assertIsNotNone(cursor)
+            rest = replay(1200, "--failure-start", cursor[1])
+            self.assertEqual(ids + re.findall(r"(?m)^#(\d+) FAIL:", rest), list("1234567"))
+            detail = replay(1200, "--failure", "4")
+            self.assertIn("(profile='build')", detail)
+            self.assertNotIn(cleanup, detail)
+            self.assertEqual(log.read_bytes(), data)
+            spawn.assert_not_called()
+
+    def test_nested_paths_are_complete_deduplicated_and_never_followed(self) -> None:
+        from scripts.output_views import format_view
+
+        path = "Preview (checks); full output: /missing/folder with spaces/failure.log"
+        noise = "".join(f"error: item {i}\n" for i in range(40))
+        data = (noise + path + "\n" + path + "\n1 failed\n").encode()
+        with patch.object(Path, "open", side_effect=AssertionError("must not open a path from output")):
+            text = format_view(data, "checks", 300, fields=[])
+            self.assertEqual(text.count(path), 1)
+            self.assertTrue(text.startswith(path))
+            self.assertIn("1 failed", text)
+            long = data.replace(path.encode(), b"Partial failure; full log: /" + b"wide" * 1000)
+            bounded = format_view(long, "checks", 240, fields=[])
+            self.assertIn("path omitted", bounded)
+            self.assertNotIn("wide", bounded)
+            self.assertLessEqual(len(bounded.encode()), 240)
+            self.assertIn("1 failed", bounded)
+            self.assertEqual(format_view(data, "checks", 120, fields=[], previous=data),
+                             "0 new; 0 absent vs prior log\n1 failed")
+
+    def test_checks_keep_different_primary_exceptions_when_full_paths_and_fixture_output_overflow(self) -> None:
+        from scripts.output_views import format_view
+
+        class Sample(unittest.TestCase):
+            def test_a(self):
+                raise ValueError("invalid cursor")
+
+            def test_b(self):
+                self.fail("stale revision")
+
+        stream = io.StringIO()
+        stream.write("".join(f"error: probe rejected sample {n}\n" for n in range(30)))
+        unittest.TextTestRunner(stream=stream).run(unittest.TestSuite([Sample("test_a"), Sample("test_b")]))
+        # Ensure this exceeds the budget even under short CI checkout paths.
+        data = stream.getvalue().replace('File "', 'File "/long/' + "deep/" * 40).encode()
+        text = format_view(data, "checks", 320, fields=[])
+        self.assertLessEqual(len(text.encode()), 320)
+        self.assertIn("ValueError: invalid cursor | .../test_agent_bash.py:", text)
+        self.assertIn("AssertionError: stale revision | .../test_agent_bash.py:", text)
+        self.assertIn("FAILED (failures=1, errors=1)", text)
+
+    def test_mixed_checks_do_not_advertise_an_unavailable_page_for_a_cut_off_suite(self) -> None:
+        from scripts.output_views import format_view
+
+        header = "Partial failure; full log: /tmp/full.log\n"
+        failure = "=" * 70 + "\nFAIL: test_a\n" + "-" * 70 + "\nAssertionError: " + "z" * 500 + "\n"
+        footer = "-" * 70 + "\nRan 8 tests in 0.001s\n\nFAILED (failures=8)\n"
+        data = (header + failure * 2 + footer + "error: failed to clean\n").encode()
+        preview = format_view(data, "checks", 360, fields=[])
+        self.assertTrue(preview.startswith(header))
+        self.assertIn("error: failed to clean", preview)
+        self.assertIn("FAILED (failures=8)", preview)
+        self.assertNotIn("--failure-start", preview)
+
     def test_unittest_index_pages_complete_labels_and_advances_past_a_wide_subtest(self) -> None:
         import re
 

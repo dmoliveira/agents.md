@@ -44,6 +44,8 @@ python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3
 python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3 --match-start 25
 python3 scripts/agent_bash.py --view checks -- make test
 python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
+python3 scripts/agent_bash.py --view auto --max-bytes 1200 -- gh run view 123 --log-failed
+python3 scripts/agent_bash.py --from-log /path/to/job.log --view actions --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view unittest --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure-start 8 --max-bytes 1200
@@ -120,6 +122,17 @@ stay separate. Repeated names without job URLs are ambiguous and fall
 back to a marked preview. `auto` recognizes literal `gh pr checks` arguments. A
 snapshot describes observed rows only; check the process exit status.
 Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
+
+For a failed step, `auto` selects `actions` for literal `gh run view ... --log-failed`.
+`actions` reads timestamped GitHub Actions output from that command or a
+single downloaded job log. It shows `##[error]` annotations with the job and
+step when available. Each annotation includes up to three preceding output
+lines. For an immediately preceding Python traceback it keeps the adjacent
+`>` command, exception and last two frames instead. An arrow separates
+locations in the same file. With multiple errors, job labels and annotations
+take priority over excerpts. Increase `--max-bytes` on the saved log if
+`...` hides a detail. Mixed formats or missing annotations give a marked
+preview. The annotation count describes the log, not the workflow status.
 
 `diff` keeps headers and four change lines per hunk. `checks` prioritizes Python
 exceptions and their innermost frames, unittest set differences, and the

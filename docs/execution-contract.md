@@ -45,6 +45,7 @@ python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3 --ma
 python3 scripts/agent_bash.py --view checks -- make test
 python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
+python3 scripts/agent_bash.py --from-log /path/to/check.log --view unittest --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
 python3 scripts/agent_bash.py --view diff -- git --no-pager diff -- src
@@ -62,6 +63,16 @@ Use `--from-log PATH --failure N` to read one traceback and its context
 within the byte budget. Numbers refer only to that log. Missing blocks,
 an incomplete report or a log over 4 MiB return an error without printing
 the raw log. `--since-log` compares unnumbered diagnostics.
+
+When fixtures print errors of their own, use `--view unittest` for the
+Python test reports alone. It keeps the same failure numbers, subtest
+parameters, exceptions, locations and run totals within the byte budget.
+Use `--failure N` separately for a traceback with captured output. The
+focused view requires standard `unittest` separators, counts and a final
+verdict. If a report is missing, cut off or inconsistent, inspect the
+original log. For commands with independent build or setup checks, use
+`--view checks` to include their diagnostics as well. A test report's
+`OK` describes that suite; the process exit status covers the whole command.
 
 `auto` recognizes literal `git diff`, `git --no-pager diff`, `rg` and common
 test/build argv including `python3 -B -m unittest`. Choose the view explicitly
@@ -93,8 +104,8 @@ bullet list following a `: FAIL` check before warning floods.
 of the same command. `json` shows keys or selected fields for up to 50
 objects (including `items` arrays). This is not secret filtering. Views
 require a positive byte budget. Above 4 MiB the runner falls back to the
-ordinary head/tail preview, except for JSON and comparisons, which report
-the limit without exposing the raw data. Use the full log to resolve gaps.
+ordinary head/tail preview, except for JSON, unittest reports and comparisons,
+which report the limit without exposing raw data. Use the full log to resolve gaps.
 
 ## Filesystem state and subtasks
 

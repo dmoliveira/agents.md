@@ -116,20 +116,80 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
     return found, summaries[-5:]
 
 
-def _unittest_blocks(lines: list[str]) -> list[tuple[int, int]]:
-    """Half-open failure ranges from completed unittest reports, in log order."""
-    blocks = []
+def _unittest_reports(lines: list[str]):
+    """Group failure ranges by the dashed separator before each unittest footer."""
     starts = []
+    unexpected = []
     for i in range(len(lines) - 1):
         # A test's short description may occupy one line under the title.
         if (lines[i] == "=" * 70 and lines[i + 1].startswith(("FAIL: ", "ERROR: "))
                 and "-" * 70 in lines[i + 2:i + 4]):
             starts.append(i + 1)
-        elif starts and lines[i] == "-" * 70 and re.match(r"Ran \d+ tests? in ", lines[i + 1]):
-            for start, end in zip(starts, [s - 1 for s in starts[1:]] + [i]):
-                blocks.append((start, end))
+        elif (unexpected or lines[i] == "=" * 70) and lines[i + 1].startswith("UNEXPECTED SUCCESS: "):
+            unexpected.append(lines[i + 1])
+        elif lines[i] == "-" * 70 and re.match(r"Ran \d+ tests? in ", lines[i + 1]):
+            yield list(zip(starts, [s - 1 for s in starts[1:]] + [i])), unexpected, i
             starts.clear()
-    return blocks
+            unexpected = []
+    if starts or unexpected:
+        yield [], [], None  # An unfinished traceback must not make an earlier OK look final.
+
+
+def _unittest_blocks(lines: list[str]) -> list[tuple[int, int]]:
+    """Half-open failure ranges from completed unittest reports, in log order."""
+    return [block for blocks, _, _ in _unittest_reports(lines) for block in blocks]
+
+
+def _consistent_verdict(status: str, counts: Counter[str]) -> bool:
+    """A clipped report can still contain a complete-looking footer."""
+    verdict, _, details = status.partition(" (")
+    if verdict not in {"OK", "NO TESTS RAN", "FAILED"} or (verdict == "FAILED") != any(counts.values()):
+        return False
+    reported = {}
+    if status != verdict:
+        if not details.endswith(")"):
+            return False
+        for item in details[:-1].split(", "):
+            key, _, count = item.partition("=")
+            if (key not in {"failures", "errors", "skipped", "expected failures", "unexpected successes"}
+                    or not count.isdecimal() or key in reported):
+                return False
+            reported[key] = count
+    return all(str(counts[key]) == reported.get(key, "0") for key in ("failures", "errors", "unexpected successes"))
+
+
+def _unittest(lines: list[str]) -> list[str]:
+    """Only standard unittest reports, never unrelated console diagnostics or captured output."""
+    unavailable = ["Unittest report incomplete or unavailable; inspect the full log."]
+    rows = []
+    number = 0
+    for blocks, unexpected, end in _unittest_reports(lines):
+        if end is None or end + 3 >= len(lines) or lines[end + 2]:
+            return unavailable
+        ran, status = lines[end + 1], lines[end + 3]
+        if not re.fullmatch(r"Ran \d+ tests? in \d+(?:\.\d+)?s", ran):
+            return unavailable
+        counts = Counter("failures" if lines[start].startswith("FAIL: ") else "errors" for start, _ in blocks)
+        counts["unexpected successes"] = len(unexpected)
+        if not _consistent_verdict(status, counts):
+            return unavailable
+        for start, stop in blocks:
+            number += 1
+            # Keep subtest parameters after the repeated qualified method name.
+            title = re.sub(r"^((?:FAIL|ERROR): (\w+)) \([^()]+\.\2\)", r"\1", lines[start])
+            rows.append(f"#{number} {title}")
+            body = []
+            for line in lines[start + 1:stop]:
+                if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
+                    break
+                body.append(line)
+            found, _ = _diagnostics(body)
+            found.pop("Traceback (most recent call last):", None)
+            rows.extend(found)
+        rows.extend([*unexpected, ran, status])
+    if not rows:
+        return unavailable
+    return ["Unittest only" + ("; replay with --failure N" if number else ""), *rows]
 
 
 def format_failure(data: bytes, number: int, budget: int) -> str:
@@ -312,6 +372,8 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
             rows = _diff(lines)
         elif view == "ci":
             rows = _ci(lines)
+        elif view == "unittest":
+            rows = _unittest(lines)
         else:
             rows = _checks(lines, previous, budget)
     return _clip("\n".join(rows).encode(errors="replace"), budget)

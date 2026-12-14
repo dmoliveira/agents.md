@@ -15,6 +15,108 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_unittest_view_selects_complete_reports_and_preserves_failure_numbers(self) -> None:
+        class Cases(unittest.TestCase):
+            def test_ok(self):
+                print("error: negative probe")
+
+            def test_rows(self):
+                """Two rows need different fixes."""
+                for name in ("east", "west"):
+                    with self.subTest(name=name):
+                        print("RuntimeError: captured fixture")
+                        self.fail(f"wrong {name}")
+
+            def test_reader(self):
+                raise ValueError("reader stopped")
+
+            @unittest.expectedFailure
+            def test_recovered(self):
+                pass
+
+        log = io.StringIO()
+        log.write("src/other.c:9: error: mixed build\n")
+        with contextlib.redirect_stdout(log):
+            unittest.TextTestRunner(stream=log).run(Cases("test_ok"))
+            unittest.TextTestRunner(stream=log, buffer=True).run(
+                unittest.TestSuite(Cases(name) for name in ("test_rows", "test_reader", "test_recovered"))
+            )
+            unittest.TextTestRunner(stream=log).run(Cases("test_reader"))
+        log.write("cleanup: error: another check\n")
+        data = log.getvalue().replace("\n", "\r\n").replace("FAIL:", "\033[31mFAIL:\033[0m").encode()
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            path = Path(tmp) / "mixed.log"
+            path.write_bytes(data)
+
+            def replay(*args):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(["--from-log", str(path), *args]), 0)
+                return out.getvalue()
+
+            broad = replay("--view", "checks")
+            report = replay("--view", "unittest", "--max-bytes", "1200")
+            for noise in ("mixed build", "negative probe", "captured fixture", "another check"):
+                self.assertIn(noise, broad)
+                self.assertNotIn(noise, report)
+            self.assertIn("#2 FAIL: test_rows (name='east')", report)
+            self.assertIn("#3 FAIL: test_rows (name='west')", report)
+            self.assertIn("#4 ERROR: test_reader", report)
+            self.assertIn("UNEXPECTED SUCCESS: test_recovered", report)
+            self.assertIn("FAILED (failures=2, errors=1, unexpected successes=1)", report)
+            self.assertIn("ValueError: reader stopped | ", report)
+            self.assertIn("\nOK\n", report)
+            self.assertEqual(report.count("\nRan "), 3)
+            self.assertLessEqual(len(report.encode()), 1200)
+            detail = replay("--failure", "3")
+            self.assertIn("wrong west", detail)
+            self.assertIn("captured fixture", detail)
+            self.assertNotIn("wrong east", detail)
+            self.assertEqual(path.read_bytes(), data)
+            spawn.assert_not_called()
+
+    def test_unittest_view_rejects_partial_inconsistent_and_oversized_reports_without_raw_output(self) -> None:
+        block = "=" * 70 + "\nFAIL: test_broken\n" + "-" * 70 + "\nAssertionError: PRIVATE\n"
+        footer = "-" * 70 + "\nRan 1 test in 0.001s\n\n"
+        ok = footer + "OK\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.log"
+            args = ["--from-log", str(path), "--view", "unittest"]
+            for text in ("", "PRIVATE", ok + block, block + footer, block + ok, footer + "FAILED (errors=1)\n",
+                         block + footer + "FAILED (errors=1)\n", ok + "PRIVATE" + "z" * (4 * 1024 * 1024)):
+                path.write_text(text)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(args), 0)
+                self.assertIn("inspect the full log", out.getvalue())
+                self.assertNotIn("PRIVATE", out.getvalue())
+                self.assertNotIn("\nOK", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                main([*args, "--since-log", str(path)])
+
+    def test_unittest_view_keeps_the_process_exit_status_and_full_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "test_report.py").write_text(
+                "import unittest\n"
+                "class Report(unittest.TestCase):\n"
+                "    def test_one(self):\n"
+                "        print('error: fixture', flush=True)\n"
+                "        self.fail('é' * 300)\n"
+            )
+            runner = Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"
+            result = subprocess.run(
+                [sys.executable, "-B", runner, "--log-dir", tmp, "--view", "unittest", "--max-bytes", "164",
+                 "--", sys.executable, "-I", "-B", "-m", "unittest", "discover"],
+                cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=8, check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("#1 FAIL: test_one", result.stdout.decode())
+            self.assertIn(b"FAILED (failures=1)", result.stdout)
+            self.assertNotIn(b"fixture", result.stdout)
+            self.assertLessEqual(len(result.stdout), 164)
+            saved, = root.glob("*.log")
+            self.assertIn(b"error: fixture", saved.read_bytes())
+            self.assertIn(str(saved.resolve()).encode(), result.stderr)
+
     def test_select_one_failure_across_real_unittest_reports_without_rerunning(self) -> None:
         class Broken(unittest.TestCase):
             def test_rows(self):

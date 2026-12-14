@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -685,6 +686,64 @@ class AgentBashTests(unittest.TestCase):
         smaller = format_view(raw, "actions", 90, fields=[])
         self.assertIn("linux / Build\n...\n##[error]exit 9\n...", smaller)
         self.assertNotIn("exit 7", smaller)
+
+    def test_actions_keeps_only_reported_json_problems_before_make_exits(self) -> None:
+        from scripts.output_views import format_view
+
+        report = {
+            "result": "FAIL",
+            "checks": [{"result": "FAIL", "problems": ["nested output"], "stdout": "noise" * 1500}],
+            "problems": ["missing worker", "invalid alias\nsecond row"],
+            "warnings": ["not a failure"] * 80,
+            "profile": "full",
+        }
+        wrapper = ["make[1]: *** [Makefile:48: validate] Error 1", "make: *** [ci] Error 2"]
+
+        def preview(body):
+            lines = ["running smoke test", *body.splitlines(), "", *wrapper, "##[error]Process exited with code 2."]
+            raw = "\n".join("validate\tInstall\t2026-05-07T12:15:20Z " + line for line in lines)
+            return format_view(raw.encode(), "actions", 512, fields=[])
+
+        for indent in (None, 2):
+            rows = preview(json.dumps(report, indent=indent)).splitlines()
+            self.assertEqual(rows[1], "validate / Install")
+            self.assertEqual(json.loads(rows[2]), {"result": "FAIL", "problems": report["problems"]})
+            self.assertEqual(rows[3:], [*wrapper, "##[error]Process exited with code 2."])
+        for data in (json.dumps(report, indent=2)[:-1], json.dumps(dict(report, result="PASS"), indent=2),
+                     json.dumps(dict(report, problem_count=3), indent=2),
+                     json.dumps(report, indent=2) + "\nanother command",
+                     json.dumps(dict(report, problems=[{"text": "missing worker"}]), indent=2)):
+            out = preview(data)
+            self.assertNotIn("missing worker", out)
+            self.assertIn(wrapper[0], out)
+
+    def test_actions_summarizes_only_a_complete_adjacent_unittest_report(self) -> None:
+        from scripts.output_views import format_view
+
+        lines = ["=" * 70, "FAIL: test_parse (t.Load.test_parse) (region='west')", "-" * 70,
+                 "Traceback (most recent call last):", '  File "test_queue.py", line 45, in test_parse',
+                 "AssertionError: missing shard", "", "Stdout:", "RuntimeError: unrelated captured text", "",
+                 "=" * 70, "ERROR: test_load (t.Load.test_load)", "-" * 70,
+                 '  File "test_queue.py", line 53, in test_load', "ValueError: unknown tenant", "",
+                 "-" * 70, "Ran 9 tests in 0.021s", "", "FAILED (failures=1, errors=1)",
+                 "make: *** [tests] Error 1", "##[error]Process completed with exit code 2."]
+        raw = "\n".join("2026-05-07T12:15:20Z " + line for line in lines).encode()
+        summary = format_view(raw, "actions", 512, fields=[])
+        self.assertIn("#1 FAIL: test_parse (region='west')", summary)
+        self.assertIn("AssertionError: missing shard | test_queue.py:45", summary)
+        self.assertIn("#2 ERROR: test_load", summary)
+        self.assertIn("ValueError: unknown tenant | test_queue.py:53", summary)
+        self.assertNotIn("unrelated", summary)
+        self.assertIn("FAILED (failures=1, errors=1)", summary)
+        self.assertIn("exit code 2", summary)
+        self.assertNotIn("--failure", summary)
+        common = format_view(raw.replace(b"line 53", b"line 45"), "actions", 512, fields=[])
+        self.assertIn("Shared location: test_queue.py:45", common)
+        self.assertEqual(common.count("test_queue.py:45"), 1)
+        self.assertIn("ValueError: unknown tenant", common)
+        for damaged in (raw.replace(b"errors=1", b"errors=2"), raw.replace(b"Ran 9", b"Lost 9"),
+                        raw.replace(b"make: ***", b"cleaning after another step:")):
+            self.assertNotIn("missing shard", format_view(damaged, "actions", 512, fields=[]))
 
     def test_actions_replays_the_original_log_and_keeps_the_process_status(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

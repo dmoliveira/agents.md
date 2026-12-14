@@ -15,6 +15,65 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_tight_unittest_view_keeps_middle_subtests_and_both_set_directions(self) -> None:
+        from scripts.output_views import format_failure, format_view
+
+        class Inventory(unittest.TestCase):
+            def test_items(self):
+                for row in range(1, 8):
+                    with self.subTest(row=row):
+                        self.assertSetEqual({f"only-{row}"}, {f"other-{row}"})
+
+        log = io.StringIO()
+        unittest.TextTestRunner(stream=log).run(Inventory("test_items"))
+        data = log.getvalue().encode()
+        full = format_view(data, "unittest", len(data), fields=[])
+        self.assertEqual(full.count("Items in the first set"), 7)
+        self.assertEqual(full.count("test_agent_bash.py:"), 7)
+        compact = format_view(data, "unittest", 1200, fields=[])
+        self.assertEqual(compact.count("test_agent_bash.py:"), 1)
+        self.assertLessEqual(len(compact.encode()), 1200)
+        index = format_view(data, "unittest", 350, fields=[])
+        self.assertLessEqual(len(index.encode()), 350)
+        for i in range(1, 8):
+            title = f"#{i} FAIL: test_items (row={i})"
+            self.assertIn(title, index)
+            self.assertIn(f"{title}\nAssertionError: first only:\n'only-{i}'\nsecond only:\n'other-{i}'", compact)
+        self.assertIn("FAILED (failures=7)", index)
+        self.assertIn("--failure N", index)
+        detail = format_failure(data, 4, 1200)
+        self.assertIn("(row=4)", detail)
+        self.assertIn("'other-4'", detail)
+        self.assertNotIn("'other-5'", detail)
+
+    def test_unittest_index_keeps_short_causes_and_does_not_invent_a_shared_location(self) -> None:
+        from scripts.output_views import format_view
+
+        class Mixed(unittest.TestCase):
+            def test_first(self):
+                raise ValueError("missing cursor")
+
+            def test_long(self):
+                self.fail("界" * 3000)
+
+            def test_last(self):
+                self.fail("invalid page")
+
+        log = io.StringIO()
+        runner = unittest.TextTestRunner(stream=log)
+        runner.run(Mixed("test_first"))
+        runner.run(unittest.TestSuite([Mixed("test_long"), Mixed("test_last")]))
+        raw = log.getvalue().encode()
+        preview = format_view(raw, "unittest", 820, fields=[])
+        self.assertLessEqual(len(preview.encode()), 820)
+        self.assertNotIn("Shared location", preview)
+        self.assertIn("#1 ERROR: test_first\nValueError: missing cursor", preview)
+        self.assertIn("FAILED (errors=1)", preview)
+        self.assertIn("#2 FAIL: test_long", preview)
+        self.assertIn("#3 FAIL: test_last\nAssertionError: invalid page", preview)
+        self.assertIn("FAILED (failures=2)", preview)
+        self.assertEqual(preview.count("test_agent_bash.py:"), 2)
+
     def test_unittest_view_selects_complete_reports_and_preserves_failure_numbers(self) -> None:
         class Cases(unittest.TestCase):
             def test_ok(self):

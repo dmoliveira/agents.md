@@ -72,7 +72,7 @@ def _json_rows(data: bytes, fields: list[str]) -> list[str]:
     return result
 
 
-def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
+def _diagnostics(lines: list[str], *, frames: dict[str, str] | None = None) -> tuple[Counter[str], list[str]]:
     # Keep causes before warnings when the byte budget clips the middle.
     causes, failures, locations, warnings = (Counter() for _ in range(4))
     summaries = []
@@ -96,7 +96,10 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
         if match := FRAME.match(line):
             frame = f"{match[1]}:{match[2]}"
         elif EXCEPTION.match(text) or (frame and re.match(r"^[\w.]+:", line)):
-            causes[f"{text} | {frame}" if frame else text] += 1
+            cause = f"{text} | {frame}" if frame else text
+            causes[cause] += 1
+            if frame and frames is not None:
+                frames[cause] = frame
             set_diff = bool(SET_DIFF.match(text))
             frame = ""
         elif CHECK_FAILED.search(text) and index + 1 < len(lines) and lines[index + 1].lstrip().startswith("- "):
@@ -158,11 +161,61 @@ def _consistent_verdict(status: str, counts: Counter[str]) -> bool:
     return all(str(counts[key]) == reported.get(key, "0") for key in ("failures", "errors", "unexpected successes"))
 
 
-def _unittest(lines: list[str]) -> list[str]:
+def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set[str], budget: int) -> list[str]:
+    """Try full diagnostics, then a compact rendering, then the numbered index."""
+    def expanded() -> list[str]:
+        result = []
+        for index, row in enumerate(rows):
+            result.append(row)
+            result.extend(details.get(index, ()))
+        return result
+
+    full = expanded()
+    if len(details) < 2 or len("\n".join(full).encode()) <= budget:
+        return full
+
+    # Repeated subtests often share a single long file:line. Factor it out
+    # only when the first exception of *every* block has that same location.
+    common = next(iter(locations)) if len(locations) == 1 else ""
+    if common:
+        rows[0] += "\nShared location: " + common
+    for block in details.values():
+        if common:
+            block[0] = block[0].removesuffix(" | " + common)
+        for i, line in enumerate(block):
+            text, separator, location = line.partition(" | ")
+            if SET_DIFF.fullmatch(text):
+                side = "first" if "in the first set" in text else "second"
+                prefix = "AssertionError: " if text.startswith("AssertionError: ") else ""
+                block[i] = f"{prefix}{side} only:" + separator + location
+    compact = expanded()
+    if len("\n".join(compact).encode()) <= budget:
+        return compact
+
+    # Reserve titles and verdicts first. Keep short causes in their original
+    # positions rather than letting one massive exception displace the rest.
+    rows[0] = f"Unittest index ({len(details)}); --failure N"
+    room = budget - len("\n".join(rows).encode())
+    if common:
+        header = "\nShared location: " + common
+        room -= len(header.encode())
+        if room > 0:
+            rows[0] += header
+    sizes = {i: sum(len(line.encode()) + 1 for line in block) for i, block in details.items()}
+    for i in sorted(sizes, key=sizes.get):
+        if sizes[i] <= room:
+            room -= sizes[i]
+        else:
+            del details[i]
+    return expanded()
+
+
+def _unittest(lines: list[str], budget: int) -> list[str]:
     """Only standard unittest reports, never unrelated console diagnostics or captured output."""
     unavailable = ["Unittest report incomplete or unavailable; inspect the full log."]
-    rows = []
-    number = 0
+    rows = ["Unittest only"]
+    details = {}
+    locations = set()
     for blocks, unexpected, end in _unittest_reports(lines):
         if end is None or end + 3 >= len(lines) or lines[end + 2]:
             return unavailable
@@ -174,22 +227,25 @@ def _unittest(lines: list[str]) -> list[str]:
         if not _consistent_verdict(status, counts):
             return unavailable
         for start, stop in blocks:
-            number += 1
             # Keep subtest parameters after the repeated qualified method name.
             title = re.sub(r"^((?:FAIL|ERROR): (\w+)) \([^()]+\.\2\)", r"\1", lines[start])
-            rows.append(f"#{number} {title}")
+            rows.append(f"#{len(details) + 1} {title}")
             body = []
             for line in lines[start + 1:stop]:
                 if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
                     break
                 body.append(line)
-            found, _ = _diagnostics(body)
+            frames = {}
+            found, _ = _diagnostics(body, frames=frames)
             found.pop("Traceback (most recent call last):", None)
-            rows.extend(found)
+            locations.add(frames.get(next(iter(found), ""), ""))
+            details[len(rows) - 1] = list(found)
         rows.extend([*unexpected, ran, status])
-    if not rows:
+    if len(rows) == 1:
         return unavailable
-    return ["Unittest only" + ("; replay with --failure N" if number else ""), *rows]
+    if details:
+        rows[0] += "; replay with --failure N"
+    return _fit_unittest(rows, details, locations, budget)
 
 
 def format_failure(data: bytes, number: int, budget: int) -> str:
@@ -373,7 +429,7 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
         elif view == "ci":
             rows = _ci(lines)
         elif view == "unittest":
-            rows = _unittest(lines)
+            rows = _unittest(lines, budget)
         else:
             rows = _checks(lines, previous, budget)
     return _clip("\n".join(rows).encode(errors="replace"), budget)

@@ -191,6 +191,16 @@ def _failure_details(body: list[str]) -> tuple[list[str], str]:
     return list(found), frames.get(next(iter(found), ""), "")
 
 
+def _report_details(lines: list[str], start: int, stop: int) -> tuple[list[str], str]:
+    """Exclude captured fixture output from a test's own diagnostics."""
+    body = []
+    for line in lines[start + 1:stop]:
+        if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
+            break
+        body.append(line)
+    return _failure_details(body)
+
+
 def _failure_page(rows: list[str], details: dict[int, list[str]], start: int, budget: int) -> list[str]:
     title = f"Unittest index ({len(details)}); --failure N"
     # When possible include a single suite's totals. Never attribute the
@@ -202,21 +212,8 @@ def _failure_page(rows: list[str], details: dict[int, list[str]], start: int, bu
     return [_numbered_page(title, [rows[i] for i in details], start, budget, kind="failure")]
 
 
-def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set[str], budget: int) -> list[str]:
-    """Try full diagnostics, then a compact rendering, then the numbered index."""
-    def expanded() -> list[str]:
-        result = []
-        for index, row in enumerate(rows):
-            result.append(row)
-            result.extend(details.get(index, ()))
-        return result
-
-    full = expanded()
-    if len(details) < 2 or len("\n".join(full).encode()) <= budget:
-        return full
-
-    # Repeated subtests often share a single long file:line. Factor it out
-    # only when the first exception of *every* block has that same location.
+def _compact_unittest(rows: list[str], details: dict[int, list[str]], locations: set[str]) -> str:
+    """Factor a location shared by every primary exception and shorten set headers."""
     common = next(iter(locations)) if len(locations) == 1 else ""
     if common:
         rows[0] += "\nShared location: " + common
@@ -229,7 +226,25 @@ def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set
                 side = "first" if "in the first set" in text else "second"
                 prefix = "AssertionError: " if text.startswith("AssertionError: ") else ""
                 block[i] = f"{prefix}{side} only:" + separator + location
-    compact = expanded()
+    return common
+
+
+def _expanded(rows: list[str], details: dict[int, list[str]]) -> list[str]:
+    result = []
+    for index, row in enumerate(rows):
+        result.append(row)
+        result.extend(details.get(index, ()))
+    return result
+
+
+def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set[str], budget: int) -> list[str]:
+    """Try full diagnostics, then a compact rendering, then the numbered index."""
+    full = _expanded(rows, details)
+    if len(details) < 2 or len("\n".join(full).encode()) <= budget:
+        return full
+
+    common = _compact_unittest(rows, details, locations)
+    compact = _expanded(rows, details)
     if len("\n".join(compact).encode()) <= budget:
         return compact
 
@@ -250,7 +265,7 @@ def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set
             room -= sizes[i]
         else:
             del details[i]
-    return expanded()
+    return _expanded(rows, details)
 
 
 def _unittest(lines: list[str], budget: int, *, index_start: int | None = None) -> list[str]:
@@ -273,12 +288,7 @@ def _unittest(lines: list[str], budget: int, *, index_start: int | None = None) 
             if index_start is not None:
                 details[len(rows) - 1] = []
                 continue
-            body = []
-            for line in lines[start + 1:stop]:
-                if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
-                    break
-                body.append(line)
-            details[len(rows) - 1], frame = _failure_details(body)
+            details[len(rows) - 1], frame = _report_details(lines, start, stop)
             locations.add(frame)
         rows.extend([*unexpected, *footer])
     if len(rows) == 1:
@@ -524,8 +534,59 @@ def _diff(lines: list[str]) -> list[str]:
     return rows or lines
 
 
+def _failed_problems(lines: list[str], end: int) -> str | None:
+    """Select a failed JSON report's top-level problems, never its nested checks or stdout."""
+    start = next((i for i in range(end - 1, -1, -1) if lines[i].startswith("{")), None)
+    if start is None:
+        return None
+    try:
+        report = json.loads("\n".join(lines[start:end]))
+    except (ValueError, RecursionError):
+        return None
+    problems = report.get("problems")
+    if (report.get("result") != "FAIL" or not isinstance(problems, list) or not problems
+            or report.get("problem_count", len(problems)) != len(problems)
+            or not all(isinstance(p, str) and p.strip() for p in problems)):
+        return None
+    return json.dumps({"result": "FAIL", "problems": problems})
+
+
+def _action_report(lines: list[str]) -> list[str]:
+    """Extract only a complete failed report adjacent to the annotation or Make exit."""
+    end = len(lines)
+    while end and (not lines[end - 1] or re.fullmatch(r"g?make(?:\[\d+\])?: \*\*\* .+ Error \d+", lines[end - 1])):
+        end -= 1
+    if not end:
+        return []
+    tail = [line for line in lines[end:] if line]
+    if lines[end - 1].startswith("FAILED ("):
+        reports = list(_unittest_reports(lines[:end]))
+        if not reports:
+            return []
+        blocks, unexpected, footer = reports[-1]
+        if footer is None or footer + 4 != end or not _report_footer(lines, blocks, unexpected, footer):
+            return []
+        rows = [lines[footer + 1]]
+        details = {}
+        locations = set()
+        for number, (start, stop) in enumerate(blocks, 1):
+            rows.append(_failure_title(number, lines[start]))
+            block, frame = _report_details(lines, start, stop)
+            locations.add(frame)
+            details[number] = block if block and SET_DIFF.match(block[0].partition(" | ")[0]) else block[:1]
+        if len(details) > 1:
+            _compact_unittest(rows, details, locations)
+        return [*_expanded(rows, details), *unexpected, lines[footer + 3], *tail]
+    if lines[end - 1].endswith("}") and (problems := _failed_problems(lines, end)):
+        return [problems, *tail]
+    return []
+
+
 def _action_context(lines: list[str]) -> list[str]:
     """Keep an adjacent command and the caller of a failing helper, not its whole stack."""
+    if report := _action_report(lines):
+        return report
+    lines = [line for line in lines if line]
     if lines and EXCEPTION.match(lines[-1]):
         frames = []
         for i in range(len(lines) - 2, -1, -1):
@@ -568,7 +629,7 @@ def _actions(lines: list[str], budget: int) -> list[str]:
             recent.clear()
         elif text.startswith(("##[group]", "##[endgroup]")):
             recent.clear()
-        elif text:
+        else:
             recent.append(text)
     if not errors:
         return ["No Actions error annotations; inspect log.", *lines]

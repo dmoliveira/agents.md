@@ -178,8 +178,9 @@ the discrepancy and avoid automatic writes.
 ## Requested parallel edits
 
 For an explicit request to split tasks or issues in OpenCode, use
-[OpenCode worker panes](opencode-panes.md) to make the sessions visible and
-route follow-ups. A request to inspect or list issues alone starts no workers.
+[OpenCode worker panes](opencode-panes.md) to make the sessions visible,
+link them to the project's tracked work and route follow-ups. The parent
+owns tracking writes. A request to inspect or list issues alone starts no workers.
 
 Use only as many workers as there are independent tasks, at most eight
 concurrently including readers. Respect lower host and user limits. Batch

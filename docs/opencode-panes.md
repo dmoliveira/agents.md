@@ -90,12 +90,54 @@ Immediately give the user the mapping and how to view it: from tmux,
 Let the user switch focus. Keep one row per worker in the parent response
 or an existing worktree Markdown plan:
 
-| Task | Branch / directory | Owned paths | tmux group / pane | Session ID | Progress / evidence |
-| --- | --- | --- | --- | --- | --- |
-| #41 | fix/parser / ../parser | src/parser, tests/parser | oc-41-42 / %7 | ses_… | Running parser tests |
+| Issue | oc task / session | Branch / directory | Owned paths | tmux group / pane | OpenCode ID | Progress / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| #41 | task_23 / session_17 | fix/parser / ../parser | src/parser, tests/parser | oc-41-42 / %7 | ses_… | Running parser tests |
 
 Record the full base SHA and actual IDs. Use pane IDs (`%7`), not pane
 indexes. Never put secrets, raw logs or full transcripts in the record.
+
+## Link workers in oc
+
+When the project uses Codememory (`oc`), track requested parallel work in
+its existing graph. Respect project and user opt-outs. Only the parent writes.
+Run `oc` from the **project**, not the shared instructions checkout. Check
+the scope and store locally with `oc config --format json`. If unavailable,
+ambiguous or stale, report the gap and keep the table. Don't initialize a
+store, replace a binding or link IDs across scopes.
+
+Before dispatch, reuse the parent task or epic and one task per issue.
+For a new group, `oc add epic "Fix parser and renderer"` returns the parent
+ID. Pick up an open task with `oc pickup --task "$task"` or check a binding
+with `oc current` in that checkout. For an unknown issue, search
+`oc find "$repo#$number" --type task` before creating it. Reuse matching
+records and add only missing links. Stop on conflicting claims. After a
+partial failure, check what was saved before retrying.
+
+For **new, unclaimed writers**, set `repo` to the GitHub slug, `scope` to the
+configured scope and `parent` to the verified `epic_…` or `task_…`. Call
+`track_writer 0`, `track_writer 1`, etc. before the initial sends:
+
+```bash
+track_writer() {
+  local i=$1 issue branch task binding
+  issue="$repo#${tasks[i]}"
+  branch=$(git -C "${dirs[i]}" branch --show-current)
+  task=$(oc add task "$issue: ${areas[i]}" --format json | jq -er '.id')
+  oc link "$parent" parent-of "$task"
+  binding=$(oc add session "$issue ${ids[i]}" --task "$task" --actor opencode \
+    --worktree "${dirs[i]}" --branch "$branch" --format json | jq -er '.id')
+  oc event noted "$issue $binding ${ids[i]} $group/${panes[i]} base=$base" --target "$task"
+  refs[i]="Task: $scope/$task."
+  printf '%s %s %s %s\n' "$issue" "$task" "$binding" "${ids[i]}"
+}
+```
+
+Save each pair of IDs in its row. Set `refs[i]` likewise for reused tasks.
+Readers sharing a checkout record their OpenCode ID and pane in a task
+event instead of claiming another binding.
+Use `oc link "$task" depends-on "$prerequisite"` for real dependencies.
+Pass the scoped task ID in the handoff; only `ses_…` routes OpenCode input.
 
 ## Dispatch and steer
 
@@ -113,11 +155,11 @@ send() {
   body=$(jq -cn --arg text "$text" --arg delivery "$delivery" '{text:$text,delivery:$delivery}') || return
   opencode api post "/api/session/$sid/prompt" --data "$body" | jq -ec '.data | {id,delivery}'
 }
-brief="Base $base. Stay in your owned paths. No delegation, push, merge or issue updates. Return changes, checks and gaps."
+brief="Base $base. Stay in your owned paths. No delegation, push, merge, tracker or issue updates. Return changes, checks and gaps."
 for i in "${!tasks[@]}"; do
   area=${areas[i]}
   send "${panes[i]}" "${ids[i]}" "${dirs[i]}" queue \
-    "$brief #${tasks[i]}: ${goals[i]} Own src/$area and tests/$area. Run make test-$area."
+    "$brief ${refs[i]:-} #${tasks[i]}: ${goals[i]} Own src/$area and tests/$area. Run make test-$area."
 done
 ```
 
@@ -162,3 +204,29 @@ opencode api get "$route/message?order=desc&limit=1&type=assistant" |
 - Report results and gaps per issue. Close only the worker panes you created
   after handoff, unless the user wants them left open. Preserve unrelated
   panes, sessions and unmerged changes.
+
+## Keep the handoff connected
+
+For tracked work, restore the IDs from **that issue's row**. Record blockers
+with `oc event blocked "$reason" --target "$task"`, resolutions with
+`unblocked` and pane changes with `noted`. Link an issue or PR using
+`oc link "$doc" doc-for "$task"` (reuse the doc or get its ID from
+`oc add doc "$issue PR" --type remote_url --ref "$url"`).
+
+Closing a binding removes its `active-task` link. Before closing, link one
+short handoff to both records. For a verified writer, set `result` to the
+checks and revision, then run:
+
+```bash
+note=$(oc add memory "$issue handoff" --kind note --format json \
+  --body "$sid $group/$pane: $result" | jq -er '.id')
+oc link "$note" about "$task"
+oc link "$binding" captured "$note"
+oc done "$task" --note "$result"
+oc end-session "$binding" --outcome done
+```
+
+Skip the two `binding` calls for shared readers. Use the actual outcome
+for failures or cancellations. Keep unresolved work open. Return the parent
+and task IDs. For closed work use `oc get "$task" --view links`, then
+`oc get "$note" --view links` on the handoff to find the original session.

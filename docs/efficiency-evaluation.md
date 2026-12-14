@@ -106,6 +106,21 @@ comparison; `Diagnostics` do not. The verdict uses the same rules and exit
 codes as JSON. Task IDs, tool names and input error details are omitted;
 use the default report locally to investigate.
 
+For a benchmark run in both orders, add `--by-order`:
+
+```bash
+python3 scripts/evaluate_efficiency.py --strict-tasks --zero-cost-unknown --brief --by-order --input results.json
+```
+
+Each task needs a `:baseline-first` and a `:candidate-first` trial in
+both arms. The evaluator matches the entire ID before the final colon.
+It shows candidate minus baseline totals in that order. For example,
+`seconds -1.704/+0.045 (1 opposite)` means one task got faster in one
+order and slower in the other. Opposite signs are counted per task
+before summing; ties do not count. JSON exposes `comparison.by_order`
+with both totals and `opposite_signs`. This breakdown does not change
+the verdict or establish why the observations differed.
+
 The report compares accuracy, turns, tokens, dollar cost, weighted prompt-cache hit rate,
 and any measured time and tool counts. `priced_tasks` counts tasks with known
 prices in each run. `total_cost_usd` is `null` for an incompletely priced run, and a

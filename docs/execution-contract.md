@@ -123,6 +123,22 @@ back to a marked preview. `auto` recognizes literal `gh pr checks` arguments. A
 snapshot describes observed rows only; check the process exit status.
 Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
 
+For a handoff that needs both revisions and checks, request one explicit
+`pr` snapshot. From the project checkout, set `shared` to the directory
+containing the real `AGENTS.md`:
+
+```sh
+fields=number,state,isDraft,mergeStateStatus,reviewDecision,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup
+python3 "$shared/scripts/agent_bash.py" --view pr --max-bytes 1200 -- gh pr view 42 --json "$fields,mergeCommit,changedFiles,files,commits"
+```
+
+The fields after `$fields` are optional. The preview shows returned checks
+individually, including duplicate names. Failed jobs come before pending
+jobs, with check-run links when available. Counts describe the returned rows; `NONE`
+means no review decision was reported. A snapshot does not establish
+merge readiness. `...` marks omitted rows. Use `--from-log PATH --view pr`
+with a larger budget to expand it. `auto` leaves explicit JSON output raw.
+
 For a failed step, `auto` selects `actions` for literal `gh run view ... --log-failed`.
 `actions` reads timestamped GitHub Actions output from that command or a
 single downloaded job log. It shows `##[error]` annotations with the job and

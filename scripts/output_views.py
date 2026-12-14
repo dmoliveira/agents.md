@@ -658,6 +658,88 @@ def _actions(lines: list[str], budget: int) -> list[str]:
     return rows
 
 
+def _pr_text(value: str) -> str:
+    """Keep paths and check names on one line, including untrusted control characters."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError
+    return json.dumps(value)
+
+
+def _pr_oid(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError
+    return value
+
+
+def _pr_check(job: dict) -> tuple[str, str]:
+    if job["__typename"] == "CheckRun":
+        name = _pr_text(job["name"])
+        status = job["status"]
+        if status == "COMPLETED":
+            status = job["conclusion"]
+        elif job.get("conclusion") or status == "SUCCESS":
+            raise ValueError
+        link = job.get("detailsUrl")
+        if status != "SUCCESS" and link:
+            name += " " + _pr_text(link)
+    elif job["__typename"] == "StatusContext":
+        name = _pr_text(job["context"])
+        status = job["state"]
+    else:
+        raise ValueError
+    if not re.fullmatch(r"[A-Z_]+", status):
+        raise ValueError
+    return status, name
+
+
+def _pr(data: bytes) -> list[str]:
+    """Project a gh pr view snapshot, without deduplicating checks or inferring readiness."""
+    try:
+        pr = json.loads(data)
+        number, draft = pr["number"], pr["isDraft"]
+        if type(number) is not int or number < 1 or type(draft) is not bool:
+            raise ValueError
+        state, merge, review = pr["state"], pr["mergeStateStatus"], pr["reviewDecision"]
+        if review in ("", None):
+            review = "NONE"
+        if not all(re.fullmatch(r"[A-Z_]+", field) for field in (state, merge, review)):
+            raise ValueError
+        rows = [f"PR #{number} {state} draft={draft} merge={merge} review={review}"]
+        for ref in ("base", "head"):
+            rows.append(f"{ref} {_pr_text(pr[ref + 'RefName'])} {_pr_oid(pr[ref + 'RefOid'])}")
+        if pr.get("mergeCommit") is not None:
+            rows.append("mergeCommit " + _pr_oid(pr["mergeCommit"]["oid"]))
+        checks = pr["statusCheckRollup"]
+        if not isinstance(checks, list):
+            raise TypeError
+        jobs = [_pr_check(job) for job in checks]
+        counts = Counter(status for status, _ in jobs)
+        summary = ", ".join(f"{count} {status}" for status, count in counts.items())
+        rows.insert(1, f"Checks returned: {len(jobs)} ({summary or 'no results'})")
+        # A queue of pending jobs must not push a failed job's link off the page.
+        failures = {"FAILURE", "ERROR", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "TIMED_OUT", "STALE"}
+        for status, name in sorted(jobs, key=lambda job: job[0] not in failures):
+            if status != "SUCCESS":
+                rows.append(f"{status} {name}")
+        if "files" in pr:
+            files = pr["files"]
+            total = pr.get("changedFiles")
+            if not isinstance(files, list) or (total is not None and (type(total) is not int or total < len(files))):
+                raise ValueError
+            count = str(len(files)) if total is None else f"{len(files)}/{total}"
+            rows.append(f"Paths returned: {count}")
+            rows.extend(_pr_text(file["path"]) for file in files)
+        if "commits" in pr:
+            if not isinstance(pr["commits"], list):
+                raise TypeError
+            rows.append("Commit IDs returned: " + " ".join(_pr_oid(c["oid"]) for c in pr["commits"]))
+        if counts["SUCCESS"]:
+            rows.append("SUCCESS " + ", ".join(name for status, name in jobs if status == "SUCCESS"))
+        return rows
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return ["Invalid or incomplete gh pr view JSON; inspect the full log."]
+
+
 def _ci(lines: list[str]) -> list[str]:
     """Collapse repeated gh pr checks snapshots; a new job URL is a distinct run."""
     order = ("fail", "cancel", "pending", "skipping", "pass")
@@ -699,6 +781,13 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
                 previous: bytes | None = None) -> str:
     if view == "matches":
         return format_matches(data, budget)
+    if view == "pr":
+        # All free text is JSON-escaped ASCII. Don't split a SHA or a check row.
+        text = "\n".join(_pr(data))
+        if len(text) <= budget:
+            return text
+        end = text.rfind("\n", 0, max(0, budget - 3))
+        return text[:end] + "\n..." if end >= 0 else "..."[:budget]
     if view == "json":
         rows = _json_rows(data, fields)
     else:

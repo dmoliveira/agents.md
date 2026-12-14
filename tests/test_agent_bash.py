@@ -584,6 +584,77 @@ class AgentBashTests(unittest.TestCase):
                 format_matches(bad, 128, file=file, start=start)
             self.assertNotIn("PRIVATE", str(caught.exception))
 
+    def test_pr_snapshot_preserves_distinct_checks_pinned_refs_and_returned_paths(self) -> None:
+        from scripts.output_views import choose_view, format_view
+
+        self.assertEqual(choose_view(["gh", "pr", "view", "42", "--json", "number,state"]), "raw")
+        check = {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        pr = {
+            "number": 42, "state": "OPEN", "isDraft": True, "reviewDecision": "CHANGES_REQUESTED",
+            "mergeStateStatus": "BLOCKED", "baseRefName": "main", "baseRefOid": "1" * 40,
+            "headRefName": "feature", "headRefOid": "2" * 40, "mergeCommit": None,
+            "statusCheckRollup": [
+                check, dict(check, conclusion="FAILURE", detailsUrl="https://example.test/job/72"),
+                dict(check, status="IN_PROGRESS", conclusion=""), dict(check, conclusion="SKIPPED"),
+                {"__typename": "StatusContext", "context": "external", "state": "PENDING"},
+            ],
+            "commits": [{"oid": "2" * 40, "messageBody": "PRIVATE", "authors": [{"email": "PRIVATE"}]}],
+            "files": [{"path": "src/alpha.py"}, {"path": "src/β\nSUCCESS"}], "changedFiles": 5,
+        }
+        data = json.dumps(pr).encode()
+        text = format_view(data, "pr", 1200, fields=[])
+        for value in ("PR #42 OPEN draft=True merge=BLOCKED review=CHANGES_REQUESTED",
+                      'base "main" ' + "1" * 40, 'head "feature" ' + "2" * 40,
+                      "Checks returned: 5", 'FAILURE "build" "https://example.test/job/72"',
+                      'IN_PROGRESS "build"', 'PENDING "external"', 'SKIPPED "build"', 'SUCCESS "build"',
+                      "Paths returned: 2/5", '"src/alpha.py"', json.dumps("src/β\nSUCCESS")):
+            self.assertIn(value, text)
+        self.assertEqual(text.count("2" * 40), 2)
+        self.assertNotIn("PRIVATE", text)
+        self.assertNotIn("mergeCommit", text)
+        pending = dict(check, status="QUEUED", conclusion=None)
+        busy = dict(pr, statusCheckRollup=[pending] * 64 + pr["statusCheckRollup"])
+        snapshot = format_view(json.dumps(busy).encode(), "pr", 512, fields=[])
+        self.assertIn("64 QUEUED", snapshot)
+        self.assertIn('FAILURE "build" "https://example.test/job/72"', snapshot)
+        self.assertTrue(snapshot.endswith("\n..."))
+        for budget in (1, 128, 256, 384, len(text) - 1):
+            clipped = format_view(data, "pr", budget, fields=[])
+            self.assertLessEqual(len(clipped.encode()), budget)
+            self.assertEqual(clipped.splitlines()[:-1], text.splitlines()[:len(clipped.splitlines()) - 1])
+            self.assertTrue(clipped.endswith("..."[:budget]))
+
+    def test_pr_replay_marks_missing_or_malformed_data_and_never_returns_raw_metadata(self) -> None:
+        from scripts.output_views import MAX_SCAN, format_view
+
+        pr = {
+            "number": 14, "state": "MERGED", "isDraft": False, "reviewDecision": "",
+            "mergeStateStatus": "UNKNOWN", "baseRefName": "main", "baseRefOid": "a" * 40,
+            "headRefName": "topic", "headRefOid": "b" * 40, "mergeCommit": {"oid": "c" * 40},
+            "statusCheckRollup": [], "body": "PRIVATE",
+        }
+        for broken in ([], {**pr, "reviewDecision": False}, {**pr, "headRefOid": "bad"},
+                       {**pr, "isDraft": "false"}, {**pr, "statusCheckRollup": None},
+                       {**pr, "statusCheckRollup": [{"__typename": "Other", "name": "PRIVATE"}]},
+                       {**pr, "files": [{"path": "PRIVATE"}], "changedFiles": 0},
+                       {k: v for k, v in pr.items() if k != "statusCheckRollup"}):
+            text = format_view(json.dumps(broken).encode(), "pr", 512, fields=[])
+            self.assertIn("Invalid or incomplete", text)
+            self.assertNotIn("PRIVATE", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = json.dumps(pr)
+            result = run_bash(f"printf '%s' '{payload}'; exit 4", view="pr", max_bytes=512, log_dir=Path(tmp))
+            self.assertEqual(result.return_code, 4)
+            self.assertIn("Checks returned: 0 (no results)", result.output)
+            self.assertIn("mergeCommit " + "c" * 40, result.output)
+            self.assertNotIn("PRIVATE", result.output)
+            self.assertEqual(result.log_file.read_text(), payload)
+            runner = Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"
+            replay = [sys.executable, "-B", str(runner), "--from-log", str(result.log_file), "--view", "pr"]
+            self.assertEqual(subprocess.check_output(replay, timeout=8).decode(), result.output)
+            result.log_file.write_bytes(b"PRIVATE" + b" " * MAX_SCAN)
+            self.assertIn(b"scan limit", subprocess.check_output(replay, timeout=8))
+
     def test_ci_watch_tracks_last_state_per_job_and_retains_failure_evidence(self) -> None:
         from scripts.output_views import choose_view, format_view
 

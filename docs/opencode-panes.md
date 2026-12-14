@@ -199,7 +199,9 @@ opencode api get "$route/message?order=desc&limit=1&type=assistant" |
   that the issue is fixed. Check the
   latest [handoff](execution-contract.md#portable-handoff), pending input,
   branch and actual diff. Restore the original `lanes` and `base`, then run
-  `python3 "$shared/scripts/check_lanes.py" "${lanes[@]}" --verify "$base"`.
+  `python3 "$shared/scripts/check_lanes.py" "${lanes[@]}" --verify "$base" --tips`.
+  Match each `head` to its writer in `--lane` order. If `pending` is
+  nonzero, the commit does not include all local changes.
   Reconcile mismatches before integrating once and running combined checks.
 - Report results and gaps per issue. Close only the worker panes you created
   after handoff, unless the user wants them left open. Preserve unrelated

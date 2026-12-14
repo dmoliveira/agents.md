@@ -17,6 +17,7 @@ WARNING = re.compile(r"\bwarnings?\b", re.IGNORECASE)
 LOCATION = re.compile(r"^-->|(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]")
 FRAME = re.compile(r'^\s+File "(.+)", line (\d+)')
 EXCEPTION = re.compile(r"^(?:[\w.]+(?:Error|Exception|Interrupt)|Exception|SystemExit)(?::|$)")
+ACTION_TIME = re.compile(r"\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z ")
 SET_DIFF = re.compile(r"^(?:AssertionError: )?Items in the (?:first|second) set but not the (?:second|first):$")
 SET_ITEM = re.compile(r"""^(?:b?['"]|\(|frozenset\(|(?:None|True|False|-?\d[\d.eE+-]*)$)""")
 CHECK_FAILED = re.compile(r":\s*FAIL(?:ED)?$", re.IGNORECASE)
@@ -32,10 +33,13 @@ def choose_view(argv: list[str]) -> str:
     if not argv:
         return "raw"
     cmd, args = Path(argv[0]).name, argv[1:]
-    if cmd == "gh" and args[:2] == ["pr", "checks"] and not any(
-        arg.startswith(("--json", "--jq", "--template", "--web", "-q", "-t", "-w")) for arg in args[2:]
-    ):
-        return "ci"
+    if cmd == "gh":
+        if any(arg.startswith(("--json", "--jq", "--template", "--web", "-q", "-t", "-w")) for arg in args[2:]):
+            return "raw"
+        if args[:2] == ["pr", "checks"]:
+            return "ci"
+        if args[:2] == ["run", "view"] and "--log-failed" in args[2:]:
+            return "actions"
     if cmd == "git":
         while args and args[0] in {"--no-pager", "--no-optional-locks", "--literal-pathspecs"}:
             args = args[1:]
@@ -520,6 +524,79 @@ def _diff(lines: list[str]) -> list[str]:
     return rows or lines
 
 
+def _action_context(lines: list[str]) -> list[str]:
+    """Keep an adjacent command and the caller of a failing helper, not its whole stack."""
+    if lines and EXCEPTION.match(lines[-1]):
+        frames = []
+        for i in range(len(lines) - 2, -1, -1):
+            line = lines[i]
+            if line == "Traceback (most recent call last):":
+                command = lines[i - 1:i] if i and lines[i - 1].startswith("> ") else []
+                if len(frames) == 2 and frames[0][0] == frames[1][0]:
+                    frames = [(frames[1][0], frames[1][1] + " -> " + frames[0][1])]
+                return [*command, lines[-1], *(path + location for path, location in reversed(frames))]
+            if len(frames) < 2 and (match := FRAME.match(line)):
+                frames.append((match[1], f":{match[2]}{line[match.end():]}"))
+    return lines[-3:]
+
+
+def _actions(lines: list[str], budget: int) -> list[str]:
+    """Preview explicit Actions error annotations from gh or a single raw job log."""
+    errors, recent = [], []
+    scope = None
+    for line in lines:
+        if not line:
+            continue
+        # gh run view prepends job and step, while the job API starts at
+        # the timestamp. A BOM can precede the timestamp inside each step.
+        current = ()
+        if not (stamp := ACTION_TIME.match(line)):
+            parts = line.split("\t", 2)
+            if len(parts) != 3 or not all(parts[:2]) or not (stamp := ACTION_TIME.match(parts[2])):
+                return ["Unrecognized Actions output; inspect log.", *lines]
+            current = tuple(parts[:2])
+            line = parts[2]
+        if current != scope:
+            if scope is not None and bool(current) != bool(scope):
+                return ["Mixed Actions log formats; inspect log.", *lines]
+            scope = current
+            recent.clear()
+        text = line[stamp.end():].rstrip()
+        if text.startswith("##[error]"):
+            title = [" / ".join(current)] if current else []
+            errors.append((title, _action_context(recent), text))
+            recent.clear()
+        elif text.startswith(("##[group]", "##[endgroup]")):
+            recent.clear()
+        elif text:
+            recent.append(text)
+    if not errors:
+        return ["No Actions error annotations; inspect log.", *lines]
+    heading = f"Actions error annotations: {len(errors)}"
+    if len(errors) == 1:
+        title, context, text = errors[0]
+        return [heading, *title, *context, text]
+
+    # Don't let head/tail clipping pair one job's name with another's exit.
+    # Reserve the annotations before spending space on complete excerpts.
+    room = budget - len(heading.encode())
+    spare = room - sum(_row_cost([*title, text]) + (4 if context else 0) for title, context, text in errors)
+    rows = [heading]
+    for i, (title, context, text) in enumerate(errors):
+        if context:
+            cost = _row_cost(context) - 4
+            if cost <= spare:
+                spare -= cost
+            else:
+                context = ["..."]
+        block = [*title, *context, text]
+        room -= _row_cost(block)
+        if room < (4 if i + 1 < len(errors) else 0):
+            return [*rows, "..."] if i else [heading, *block]
+        rows.extend(block)
+    return rows
+
+
 def _ci(lines: list[str]) -> list[str]:
     """Collapse repeated gh pr checks snapshots; a new job URL is a distinct run."""
     order = ("fail", "cancel", "pending", "skipping", "pass")
@@ -569,6 +646,8 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
             rows = _diff(lines)
         elif view == "ci":
             rows = _ci(lines)
+        elif view == "actions":
+            rows = _actions(lines, budget)
         elif view == "unittest":
             rows = _unittest(lines, budget)
         else:

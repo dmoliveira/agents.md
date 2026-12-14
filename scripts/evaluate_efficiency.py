@@ -267,8 +267,33 @@ def _followup_deltas(before: dict, after: dict) -> dict[str, Counter]:
     return groups
 
 
+def _order_summary(deltas: dict[str, dict[str, int | float]]) -> dict[str, Any]:
+    """Pair reversed trials by their full task stem, never by position in a run."""
+    first: dict[str, dict] = {}
+    second: dict[str, dict] = {}
+    orders = {"baseline-first": first, "candidate-first": second}
+    for task_id, delta in deltas.items():
+        task, _, order = task_id.rpartition(":")
+        if not task.strip() or order not in orders:
+            raise ValueError("--by-order requires :baseline-first or :candidate-first on every task_id")
+        orders[order][task] = delta
+    if first.keys() != second.keys():
+        raise ValueError("--by-order requires both orders for each task")
+    metrics = next(iter(first.values())).keys()
+    totals = {
+        name: {key: round(sum(row[key] for row in group.values()), 9) for key in metrics}
+        for name, group in orders.items()
+    }
+    reversals = {
+        key: sum(first[task][key] * second[task][key] < 0 for task in first)
+        for key in metrics
+    }
+    return {"pairs": len(first), **totals, "opposite_signs": reversals}
+
+
 def compare_results(
-    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False, strict_tasks: bool = False
+    data: Any, *, zero_cost_unknown: bool = False, compact: bool = False, strict_tasks: bool = False,
+    by_order: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("input must be a JSON object with baseline and candidate lists")
@@ -368,6 +393,7 @@ def compare_results(
         key: {} for key, enabled in monitored.items() if enabled and accuracy_maintained
     }
     task_results: dict[str, Any] = {}
+    order_deltas = {}
     uncached_increases: dict[str, dict[str, int]] = {}
     task_ids = baseline if compact else sorted(baseline)
     for task_id in task_ids:
@@ -379,6 +405,9 @@ def compare_results(
         # so savings on other tasks cannot obscure the direction of either term.
         for key in ("prompt_tokens", "cached_prompt_tokens"):
             deltas[key] = candidate[task_id][key] - baseline[task_id][key]
+        if by_order:
+            # Full reports add nested follow-up diagnostics below.
+            order_deltas[task_id] = deltas.copy()
         if accuracy_maintained and deltas["uncached_prompt_tokens"] > 0:
             if deltas["prompt_tokens"] <= 0:
                 source = "fewer_cache_reads"
@@ -429,6 +458,8 @@ def compare_results(
         if phases:
             task_results[task_id]["delta"]["prompt_by_phase"] = _phase_deltas(baseline[task_id], candidate[task_id])
 
+    if by_order:
+        comparison["by_order"] = _order_summary(order_deltas)
     if uncached_increases:
         comparison["uncached_increases"] = uncached_increases
     if followups:
@@ -523,6 +554,18 @@ def brief_report(report: dict[str, Any]) -> str:
         lines.append("Uncached increases: " + "; ".join(
             f"{name} {group['task_count']} (+{group['extra_tokens']})" for name, group in sorted(increases.items())
         ))
+    if order := comparison.get("by_order"):
+        first, second = order["baseline-first"], order["candidate-first"]
+        parts = []
+        for key, label in (("turns", "turns"), ("tool_calls", "calls"), ("elapsed_seconds", "seconds"),
+                           ("total_tokens", "tokens"), ("prompt_tokens", "prompt"),
+                           ("cached_prompt_tokens", "reads"), ("uncached_prompt_tokens", "uncached")):
+            if key in first:
+                part = f"{label} {first[key]:+}/{second[key]:+}"
+                if opposite := order["opposite_signs"][key]:
+                    part += f" ({opposite} opposite)"
+                parts.append(part)
+        lines.append(f"Delta by order (baseline-first/candidate-first; pairs={order['pairs']}): " + "; ".join(parts))
     for key in ("flags", "diagnostics"):
         if report.get(key):
             lines.append(key.capitalize() + ": " + "; ".join(map(signal, report[key])))
@@ -551,11 +594,15 @@ def main(argv: list[str] | None = None) -> int:
         "--strict-tasks", action="store_true",
         help="fail on per-task increases in tokens, uncached input, elapsed time or tool calls",
     )
+    parser.add_argument(
+        "--by-order", action="store_true",
+        help="compare deltas for matched :baseline-first and :candidate-first task IDs",
+    )
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
         report = compare_results(data, zero_cost_unknown=args.zero_cost_unknown, compact=args.compact or args.brief,
-                                 strict_tasks=args.strict_tasks)
+                                 strict_tasks=args.strict_tasks, by_order=args.by_order)
     except (OSError, OverflowError, TypeError, ValueError) as error:
         # Detailed validation errors may include a task ID or a private path.
         message = "invalid input; omit --brief for details" if args.brief else str(error)

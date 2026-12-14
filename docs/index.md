@@ -18,6 +18,7 @@
 - `design-image-decision-guide.md`: CLI generation and screenshot inspection
 - `codex-image-cli.md`: non-interactive Image API usage
 - `runtime-slash-command-audit.md`: read-only OpenCode V2 command audit
+- `opencode-panes.md`: track and steer requested parallel work in tmux
 
 ## Plans and skills
 

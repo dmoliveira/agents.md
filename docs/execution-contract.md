@@ -177,8 +177,14 @@ the discrepancy and avoid automatic writes.
 
 ## Requested parallel edits
 
-Use at most two workers and keep integration, shared documentation and
-cross-cutting config with the parent. Read-only tasks may share a checkout.
+For an explicit request to split tasks or issues in OpenCode, use
+[OpenCode worker panes](opencode-panes.md) to make the sessions visible and
+route follow-ups. A request to inspect or list issues alone starts no workers.
+
+Use only as many workers as there are independent tasks, at most eight
+concurrently including readers. Respect lower host and user limits. Batch
+larger sets. Keep integration, shared documentation and cross-cutting
+config with the parent. Read-only tasks may share a checkout.
 Start writers on clean, distinct task branches at the same commit. Run
 the checker outside Git hooks, without repository or index overrides
 such as `GIT_DIR` or `GIT_INDEX_FILE`. From the parent Git root, with
@@ -190,7 +196,8 @@ python3 "$shared/scripts/check_lanes.py" --lane ../parser src/parser --lane ../t
 
 Give each host CLI only its objective, printed base SHA, literal owned paths,
 acceptance check and the portable return format. No nested delegation.
-After both finish, run the same command with `--verify <full-base-sha>`.
+Check all writers in the batch together. After they finish, run the same
+command with `--verify <full-base-sha>`.
 Inspect the actual diffs and integrate once, then run the combined checks.
 Stop and reconcile any mismatch before integrating. If work depends on the
 same file, serialize it from the start.

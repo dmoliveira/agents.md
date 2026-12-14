@@ -32,6 +32,8 @@ class LanesTest(unittest.TestCase):
                 lanes.append([str(worker), f"area-{number}"])
             base = git(parent, "rev-parse", "HEAD").stdout.decode().strip()
             check(parent, lanes, ["docs"], None)
+            with self.assertRaisesRegex(ValueError, "--tips requires --verify"):
+                check(parent, lanes, ["docs"], None, tips=True)
             with self.assertRaisesRegex(ValueError, "overlapping"):
                 check(parent, lanes[:-1] + [[lanes[-1][0], "area-1/nested"]], ["docs"], None)
             with self.assertRaisesRegex(ValueError, "1 to 8"):
@@ -39,6 +41,8 @@ class LanesTest(unittest.TestCase):
             for directory, owned in lanes:
                 (Path(directory) / owned).touch()
             self.assertIn("changed=1,1,1,1,1,1,1,1", check(parent, lanes, ["docs"], base))
+            self.assertEqual(check(parent, lanes, ["docs"], base, tips=True).splitlines()[1:],
+                             [f"lane={i} head={base} committed=0 pending=1" for i in range(1, 9)])
             (Path(lanes[-1][0]) / "area-1").touch()
             with self.assertRaisesRegex(ValueError, "worker 8: .*out-of-scope"):
                 check(parent, lanes, ["docs"], base)
@@ -65,6 +69,20 @@ class LanesTest(unittest.TestCase):
                     (worker / owned / f"pending {i}").touch()
             self.assertEqual(check(parent, lanes, [], base), f"base={base} changed=1,2,3,4")
             self.assertEqual(check(parent, lanes[::-1], [], base), f"base={base} changed=4,3,2,1")
+            heads = [git(Path(folder), "rev-parse", "HEAD").stdout.decode().strip() for folder, _ in lanes]
+            # Both layers touch tracked. Its staged reversal must not hide the commit.
+            git(Path(lanes[1][0]), "rm", "--", "area-2/tracked")
+            rows = check(parent, lanes[::-1], [], base, tips=True).splitlines()
+            self.assertEqual(rows, [
+                f"base={base} changed=4,3,2,1",
+                f"lane=1 head={heads[3]} committed=1 pending=3",
+                f"lane=2 head={heads[2]} committed=1 pending=2",
+                f"lane=3 head={heads[1]} committed=1 pending=2",
+                f"lane=4 head={heads[0]} committed=1 pending=0",
+            ])
+            self.assertEqual(check(parent, lanes[1:2], [], base, tips=True).splitlines(),
+                             [f"base={base} changed=2", f"lane=1 head={heads[1]} committed=1 pending=2"])
+            git(Path(lanes[1][0]), "restore", "--staged", "--worktree", "--", "area-2/tracked")
             # An out-of-scope commit hidden by a staged deletion must still
             # win over a later, faster failure on a missing directory.
             worker = Path(lanes[1][0])
@@ -74,7 +92,7 @@ class LanesTest(unittest.TestCase):
             git(worker, "rm", "--", "foreign")
             lanes[3][0] = str(root / "missing")
             with self.assertRaisesRegex(ValueError, "worker 2: 1 out-of-scope"):
-                check(parent, lanes, [], base)
+                check(parent, lanes, [], base, tips=True)
             with self.assertRaises(FileNotFoundError):
                 check(parent, lanes[::-1], [], base)
 

@@ -32,6 +32,63 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_order_breakdown_matches_stems_and_counts_reversals_before_aggregation(self) -> None:
+        a, b = "PRIVATE:one", "PRIVATE:two"
+        ids = [f"{task}:{order}" for task in (a, b) for order in ("baseline-first", "candidate-first")]
+        data = {
+            "baseline": [dict(row(name), elapsed_seconds=4.0, tools=["PRIVATE"]) for name in ids],
+            "candidate": [
+                dict(row(ids[i], prompt_tokens=90, cached_prompt_tokens=reads, turns=turns),
+                     elapsed_seconds=seconds, tools=["PRIVATE"])
+                for i, reads, turns, seconds in [(2, 60, 3, 4.0), (0, 0, 2, 5.0), (3, 0, 3, 6.0), (1, 60, 4, 2.0)]
+            ],
+        }
+        for compact in (False, True):
+            original = compare_results(data, compact=compact, strict_tasks=True)
+            report = compare_results(data, compact=compact, strict_tasks=True, by_order=True)
+            order = report["comparison"].pop("by_order")
+            self.assertEqual(report, original)
+            self.assertNotIn("PRIVATE", json.dumps(order))
+            self.assertEqual(order["pairs"], 2)
+            for name in ("baseline-first", "candidate-first"):
+                self.assertEqual(order[name]["uncached_prompt_tokens"], 20)
+                self.assertEqual(order[name]["cached_prompt_tokens"], -40)
+                self.assertEqual(order[name]["tool_calls"], 0)
+            self.assertEqual(order["opposite_signs"]["uncached_prompt_tokens"], 2)
+            self.assertEqual(order["opposite_signs"]["elapsed_seconds"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pair.json"
+            path.write_text(json.dumps(data))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["--input", str(path), "--brief", "--by-order", "--strict-tasks"]), 1)
+            text = out.getvalue()
+            self.assertNotIn("PRIVATE", text)
+            self.assertIn("baseline-first/candidate-first; pairs=2", text)
+            self.assertIn("turns -1/+1 (1 opposite)", text)
+            self.assertIn("seconds +1.0/+0.0 (1 opposite)", text)
+            self.assertIn("uncached +20/+20 (2 opposite)", text)
+            self.assertIn("task_turn_regression", text)
+
+    def test_by_order_requires_both_trials_and_omits_unmeasured_metrics(self) -> None:
+        for names in (["x"], ["x:baseline-first"], ["x:baseline-first", "y:candidate-first"],
+                      [":baseline-first", ":candidate-first"]):
+            data = {arm: [row(name) for name in names] for arm in ("baseline", "candidate")}
+            self.assertTrue(compare_results(data)["passed"])
+            with self.subTest(names=names), self.assertRaisesRegex(ValueError, "--by-order"):
+                compare_results(data, by_order=True)
+        rows = [dict(row(name, turns=2), session_prompts=[[[25, 0], [75, 50]]])
+                for name in ("task:candidate-first", "task:baseline-first")]
+        data = {"baseline": rows, "candidate": rows}
+        report = compare_results(data, by_order=True, compact=True)
+        full = compare_results(data, by_order=True)
+        self.assertIn("followups", full["tasks"]["task:candidate-first"]["delta"])
+        self.assertEqual(full["comparison"], report["comparison"])
+        self.assertTrue(report["passed"])
+        self.assertNotIn("elapsed_seconds", report["comparison"]["by_order"]["baseline-first"])
+        self.assertNotIn("seconds", brief_report(report))
+        self.assertNotIn("opposite", brief_report(report))
+
     def test_removed_intermediate_request_does_not_look_like_a_gained_read_on_resume(self) -> None:
         first, tool, extra, resume = [1400, 0], [1600, 1280], [1800, 0], [2000, 1536]
         before = dict(row("PRIVATE", turns=4, prompt_tokens=6800, cached_prompt_tokens=2816),

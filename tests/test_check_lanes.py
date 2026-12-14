@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,73 @@ def git(where, *argv, check=True):
         cwd=where, env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0"),
         check=check, timeout=8, capture_output=True,
     )
+
+
+class CheckoutSummaryTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.parent = self.root / "parent"
+        self.parent.mkdir()
+        git(self.parent, "init", "-b", "main", "--template=")
+        (self.parent / "tracked").write_text("base\n")
+        git(self.parent, "add", "--", "tracked")
+        git(self.parent, "commit", "-m", "base")
+
+    def report(self, *paths, **env):
+        script = Path(__file__).resolve().parents[1] / "scripts/checkout_summary.py"
+        return subprocess.run([sys.executable, "-B", script, *paths], cwd=self.root, capture_output=True, check=False,
+                              timeout=15, stdin=subprocess.DEVNULL, env=dict(os.environ, **env), text=True)
+
+    def test_handoff_keeps_checkout_order_and_counts_each_change_layer_without_filenames(self):
+        worker = self.root / "other checkout"
+        git(self.parent, "worktree", "add", "--track", "-b", "topic", str(worker), "main")
+        git(worker, "commit", "--allow-empty", "-m", "ahead")
+        git(self.parent, "commit", "--allow-empty", "-m", "behind")
+        (worker / "tracked").write_text("index\n")
+        git(worker, "add", "--", "tracked")
+        (worker / "tracked").write_text("base\n")
+        (worker / "private\n# branch.head injected").touch()
+        (worker / "new folder").mkdir()
+        (worker / "new folder/untracked").touch()
+        result = self.report(worker, self.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        heads = [git(root, "rev-parse", "HEAD").stdout.decode().strip() for root in (worker, self.parent)]
+        self.assertEqual(result.stdout.splitlines(), [
+            f"1: topic {heads[0]} vs main +1 -1 staged=1 unstaged=1 untracked=2",
+            f"2: main {heads[1]} no-upstream clean",
+        ])
+
+    def test_missing_tracking_ref_detached_unborn_and_conflicted_states(self):
+        git(self.parent, "switch", "--track", "-c", "feature", "main")
+        git(self.parent, "branch", "-d", "main")
+        self.assertIn(" vs main ? clean", self.report(self.parent).stdout)
+        git(self.parent, "switch", "--detach")
+        self.assertIn("1: (detached) ", self.report(self.parent).stdout)
+        (self.parent / "tracked").write_text("left\n")
+        git(self.parent, "commit", "-am", "left")
+        left = git(self.parent, "rev-parse", "HEAD").stdout.decode().strip()
+        git(self.parent, "switch", "feature")
+        (self.parent / "tracked").write_text("right\n")
+        git(self.parent, "commit", "-am", "right")
+        self.assertEqual(git(self.parent, "merge", "--no-edit", left, check=False).returncode, 1)
+        other = self.root / "initial"
+        git(self.root, "init", "-b", "main", "--template=", str(other))
+        result = self.report(self.parent, other)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(" vs main ? conflicts=1\n2: main (initial) no-upstream clean", result.stdout)
+
+    def test_no_partial_report_for_an_invalid_root_or_inherited_index(self):
+        subdir = self.parent / "subdirectory"
+        subdir.mkdir()
+        for result, error in (
+            (self.report(self.parent, subdir), "checkout 2"),
+            (self.report(self.parent, GIT_INDEX_FILE=str(self.root / "index")), "overrides"),
+        ):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(error, result.stderr)
 
 
 class LanesTest(unittest.TestCase):

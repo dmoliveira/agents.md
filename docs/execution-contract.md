@@ -199,6 +199,23 @@ checks: python3 -m unittest tests.test_parse — passed
 remaining: Verify the CLI with an empty file.
 ```
 
+For revision and pending-change counts across local checkouts, pass their
+Git roots in handoff order (up to eight):
+
+```sh
+python3 "$shared/scripts/checkout_summary.py" . ../client ../docs
+```
+
+Each numbered row gives the branch, full HEAD and local upstream relation.
+`vs origin/main +2 -1` means two commits ahead and one behind the local
+tracking ref. `?` means the counts are unavailable, `no-upstream` means
+none was reported, and `(initial)` means no commit yet. No fetch is made.
+`clean` describes the working tree and index, independent of divergence.
+Otherwise the row counts staged, unstaged, untracked and conflicted paths,
+omitting zeroes and filenames. A path can count in both change layers;
+renames count as deletion and addition. Checkouts can belong to different
+repositories. For writer scope and ancestry use [lane verification](#requested-parallel-edits).
+
 Answer from the conversation when possible. For an explicitly requested
 OpenCode V2 run, attach a short, reviewed text record once. With the
 lean V2 profile, select its tool-free `handoff-reader`:

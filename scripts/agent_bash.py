@@ -157,7 +157,7 @@ def run_bash(
         raise ValueError("timeout_seconds must be finite and greater than zero")
     if max_bytes is not None and max_bytes < 1:
         raise ValueError("max_bytes must be positive")
-    if view not in {"raw", "diff", "matches", "checks", "unittest", "ci", "json"}:
+    if view not in {"raw", "diff", "matches", "checks", "unittest", "ci", "actions", "json"}:
         raise ValueError("invalid view")
     if view != "raw" and max_bytes is None:
         raise ValueError("filtered output needs a positive byte budget")
@@ -209,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cwd", type=Path, help="working directory for the command")
     parser.add_argument("--max-bytes", type=int, default=12000,
                         help="preview bytes for completed commands; 0 returns full output")
-    parser.add_argument("--view", choices=["raw", "auto", "checks", "unittest", "ci", "matches", "diff", "json"],
+    parser.add_argument("--view", choices=["raw", "auto", "checks", "unittest", "ci", "actions", "matches", "diff", "json"],
                         default="raw", help="optional command output projection; auto needs literal argv")
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
     parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")

@@ -612,6 +612,94 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("provider A", ambiguous)
         self.assertIn("provider B", ambiguous)
 
+    def test_actions_recovers_a_failed_command_and_the_callers_line_from_both_log_formats(self) -> None:
+        from scripts.output_views import choose_view, format_view
+
+        cli = ["gh", "run", "view", "42", "--job", "18", "--log-failed"]
+        self.assertEqual(choose_view(cli), "actions")
+        for args in (cli[:-1], [*cli, "--json=jobs"], [*cli, "--web"], [" ".join(cli)]):
+            self.assertEqual(choose_view(args), "raw")
+        path = "/home/runner/work/service/service/test/menu.py"
+        lines = [
+            "\ufeff2026-05-07T12:15:20.0000001Z ##[group]Run npm test",
+            "2026-05-07T12:15:20.1000000Z ##[endgroup]",
+            *(["2026-05-07T12:15:21.0000000Z warning: unrelated setup"] * 200),
+            "2026-05-07T12:15:22.2100000Z > python3 test/menu.py --mode review",
+            "2026-05-07T12:15:22.2200000Z ",
+            "2026-05-07T12:15:23.2500000Z Traceback (most recent call last):",
+            f'2026-05-07T12:15:23.2500001Z   File "{path}", line 402, in main',
+            f'2026-05-07T12:15:23.2500002Z   File "{path}", line 273, in check_review',
+            '2026-05-07T12:15:23.2500003Z     wait("Ready")',
+            f'2026-05-07T12:15:23.2500004Z   File "{path}", line 88, in wait',
+            "2026-05-07T12:15:23.2500005Z \x1b[31mRuntimeError: missing résumé\x1b[0m",
+            "2026-05-07T12:15:23.2500006Z ##[error]Process completed with exit code 1.",
+            "2026-05-07T12:15:23.2600000Z Cleaning up",
+        ]
+        for prefix in ("", "quick (3.12)\tReview menu\t"):
+            raw = "".join(prefix + line + "\r\n" for line in lines).encode()
+            summary = format_view(raw, "actions", 512, fields=[])
+            self.assertEqual("quick (3.12) / Review menu" in summary, bool(prefix))
+            self.assertIn("> python3 test/menu.py --mode review", summary)
+            self.assertIn("RuntimeError: missing résumé", summary)
+            self.assertIn(f"{path}:273, in check_review -> :88, in wait", summary)
+            self.assertIn("exit code 1", summary)
+            self.assertNotIn("unrelated", summary)
+            self.assertNotIn("\x1b", summary)
+            self.assertNotIn("2026-", summary)
+            for budget in (1, 127, 181, 512):
+                self.assertLessEqual(len(format_view(raw, "actions", budget, fields=[]).encode()), budget)
+
+    def test_actions_keeps_steps_separate_and_marks_partial_or_unknown_logs(self) -> None:
+        from scripts.output_views import format_view
+
+        stamp = "2026-05-07T12:15:20Z "
+        one = "mac\tCheck\t" + stamp
+        two = "linux\tCheck\t" + stamp
+        data = (one + "unrelated\n" + two + "src/jobs.ts:11: invalid option\n"
+                + two + "##[error]compile failed\n" + one + "##[error]test missing\n"
+                + "mac\tCleanup\t" + stamp + "##[error]could not remove scratch\n")
+        summary = format_view(data.encode(), "actions", 512, fields=[])
+        self.assertEqual(summary.splitlines(), [
+            "Actions error annotations: 3", "linux / Check", "src/jobs.ts:11: invalid option",
+            "##[error]compile failed", "mac / Check", "##[error]test missing",
+            "mac / Cleanup", "##[error]could not remove scratch",
+        ])
+        for raw in (data + "gh: connection lost", data + stamp + "more", one + "no marker",
+                    "##[error]not an Actions timestamp", ""):
+            text = format_view(raw.encode(), "actions", 512, fields=[])
+            self.assertIn("inspect log", text)
+            self.assertNotIn("Actions error annotations:", text)
+            self.assertIn(raw.rstrip(), text)
+
+    def test_actions_reserves_each_jobs_annotation_before_showing_long_excerpts(self) -> None:
+        from scripts.output_views import format_view
+
+        lines = [f"{job}\tBuild\t2026-07-07T12:00:00Z {message}" for job, code in
+                 (("linux", 9), ("mac", 4), ("windows", 7))
+                 for message in ("compile " + job * 500, f"##[error]exit {code}")]
+        raw = "\n".join(lines).encode()
+        summary = format_view(raw, "actions", 152, fields=[])
+        self.assertLessEqual(len(summary.encode()), 152)
+        for job, code in (("linux", 9), ("mac", 4), ("windows", 7)):
+            self.assertIn(f"{job} / Build\n...\n##[error]exit {code}", summary)
+        smaller = format_view(raw, "actions", 90, fields=[])
+        self.assertIn("linux / Build\n...\n##[error]exit 9\n...", smaller)
+        self.assertNotIn("exit 7", smaller)
+
+    def test_actions_replays_the_original_log_and_keeps_the_process_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = "printf '2026-05-07T12:15:20Z ##[error]lint failed\\n'; exit 5"
+            result = run_bash(script, log_dir=Path(tmp), view="actions", max_bytes=512)
+            self.assertEqual(result.return_code, 5)
+            self.assertIn("##[error]lint failed", result.output)
+            log = result.log_file
+            self.assertIsNotNone(log)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(["--from-log", str(log), "--view", "actions"]), 0)
+            self.assertEqual(output.getvalue(), result.output)
+            self.assertEqual(log.read_bytes(), b"2026-05-07T12:15:20Z ##[error]lint failed\n")
+
     def test_unavailable_process_notifications_fall_back_to_waitpid(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,

@@ -239,6 +239,12 @@ Give each host CLI only its objective, printed base SHA, literal owned paths,
 acceptance check and the portable return format. No nested delegation.
 Check all writers in the batch together. After they finish, run the same
 command with `--verify <full-base-sha>`.
+Add `--tips` when the handoff needs writer revisions. The first line
+still gives the base and distinct changed path counts. Each following
+line gives a one-based lane number, full `head`, `committed` paths
+differing from the base and `pending` paths in the index or worktree,
+including non-ignored new files. A path can count in both layers; the
+first line counts it once. A commit alone omits any pending edits.
 The checker reads the parent first, then overlaps Git reads for up to
 four writer worktrees at once. Counts and the first reported error follow
 `--lane` order. Keep the worktrees idle during each check.

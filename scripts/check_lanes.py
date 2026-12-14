@@ -108,9 +108,11 @@ def writer_snapshots(parent: Path, repo: Path, lanes: list[list[str]], verify: s
         yield from pool.map(read, lanes)
 
 
-def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None) -> str:
+def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None, *, tips: bool = False) -> str:
     if not 1 <= len(lanes) <= MAX_WORKERS:
         raise ValueError(f"use 1 to {MAX_WORKERS} workers")
+    if tips and verify is None:
+        raise ValueError("--tips requires --verify")
     # An inherited index can make all worktrees appear to have the parent's
     # staged content. Don't silently choose between two different snapshots.
     if GIT_OVERRIDES.intersection(os.environ):
@@ -124,6 +126,7 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
     roots = {parent}
     branches = {b"(detached)", b"main", b"master", parent_branch}
     counts = []
+    details = []
     # Close the pool even when a caller keeps the validation traceback.
     with closing(writer_snapshots(parent, repo, lanes, verify)) as states:
         for root, entries, head, branch, actual, delta in states:
@@ -146,13 +149,19 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
             if verify is None and (head != base or actual):
                 raise ValueError("start each worker clean at the parent's HEAD")
             if verify is not None:
+                committed = set()
                 if head != base:
-                    actual.update(delta.result() if delta else committed_paths(root, base, head))
+                    committed = delta.result() if delta else committed_paths(root, base, head)
+                if tips:
+                    # Count each layer before merging: a path may occur in both.
+                    details.append(f"lane={len(counts) + 1} head={head} committed={len(committed)} pending={len(actual)}")
+                actual.update(committed)
                 outside = [p for p in actual if not any(p.is_relative_to(o) for o in owned)]
                 if outside:
                     raise ValueError(f"worker {len(counts) + 1}: {len(outside)} out-of-scope paths")
             counts.append(len(actual))
-    return f"base={base} changed={','.join(map(str, counts))}"
+    summary = f"base={base} changed={','.join(map(str, counts))}"
+    return "\n".join([summary, *details])
 
 
 def main() -> int:
@@ -161,9 +170,10 @@ def main() -> int:
                         help=f"WORKTREE PATH [PATH ...], repeat for up to {MAX_WORKERS} writers")
     parser.add_argument("--shared", nargs="+", default=[], help="extra parent-owned paths")
     parser.add_argument("--verify", metavar="BASE_SHA", help="check resulting diffs against preflight SHA")
+    parser.add_argument("--tips", action="store_true", help="include verified writer HEADs and per-layer path counts")
     args = parser.parse_args()
     try:
-        print(check(Path.cwd().resolve(), args.lane, args.shared, args.verify))
+        print(check(Path.cwd().resolve(), args.lane, args.shared, args.verify, tips=args.tips))
     except ValueError as error:
         parser.error(str(error))
     except (OSError, RuntimeError, subprocess.SubprocessError):

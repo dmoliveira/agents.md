@@ -109,7 +109,7 @@ def _preview(fd: int, budget: int | None, view: str, fields: list[str] | None,
              previous: bytes | None, *, succeeded: bool = False) -> tuple[str, bool]:
     """Return the preview and whether the original log is needed for expansion."""
     size = os.fstat(fd).st_size
-    if view != "raw" and budget and (size or previous is not None or view in {"unittest", "pr"}):
+    if view != "raw" and budget and (size or previous is not None or view in {"unittest", "pr", "ci-brief"}):
         if size <= views.MAX_SCAN:
             data = os.pread(fd, size, 0)
             output = views.format_view(data, view, budget, fields=fields or [], previous=previous)
@@ -118,7 +118,7 @@ def _preview(fd: int, budget: int | None, view: str, fields: list[str] | None,
             complete = (succeeded and view == "checks" and previous is None
                         and len(data) == size <= budget and data.removesuffix(b"\n") == output.encode())
             return output, not complete
-        if view in {"json", "pr", "unittest"} or previous is not None:
+        if view in {"json", "pr", "unittest", "ci-brief"} or previous is not None:
             return "View exceeds 4 MiB scan limit; inspect the full log."[:budget], True
     encoded = None
     if budget is None or size <= budget:
@@ -162,7 +162,7 @@ def run_bash(
         raise ValueError("timeout_seconds must be finite and greater than zero")
     if max_bytes is not None and max_bytes < 1:
         raise ValueError("max_bytes must be positive")
-    if view not in {"raw", "diff", "matches", "checks", "unittest", "ci", "actions", "pr", "json"}:
+    if view not in {"raw", "diff", "matches", "checks", "unittest", "ci", "ci-brief", "actions", "pr", "json"}:
         raise ValueError("invalid view")
     if view != "raw" and max_bytes is None:
         raise ValueError("filtered output needs a positive byte budget")
@@ -214,7 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cwd", type=Path, help="working directory for the command")
     parser.add_argument("--max-bytes", type=int, default=12000,
                         help="preview bytes for completed commands; 0 returns full output")
-    parser.add_argument("--view", choices=["raw", "auto", "checks", "unittest", "ci", "actions", "pr", "matches", "diff", "json"],
+    parser.add_argument("--view", choices=["raw", "auto", "checks", "unittest", "ci", "ci-brief",
+                                           "actions", "pr", "matches", "diff", "json"],
                         default="raw", help="optional command output projection; auto needs literal argv")
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
     parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")

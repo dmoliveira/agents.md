@@ -25,7 +25,7 @@ ACTION_TIME = re.compile(r"\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z 
 SET_DIFF = re.compile(r"^(?:AssertionError: )?Items in the (?:first|second) set but not the (?:second|first):$")
 SET_ITEM = re.compile(r"""^(?:b?['"]|\(|frozenset\(|(?:None|True|False|-?\d[\d.eE+-]*)$)""")
 CHECK_FAILED = re.compile(r":\s*FAIL(?:ED)?$", re.IGNORECASE)
-RECOVERY = re.compile(r"^(?:Partial failure; full log|(?:Truncated|Preview \([a-z]+\)); full output): \S")
+RECOVERY = re.compile(r"^(?:Partial failure; full log|(?:Truncated|Preview \([a-z-]+\)); full output): \S")
 SUMMARY = re.compile(
     r"^(?:Ran \d+ tests?|OK\b|FAILED \((?:failures|errors)=|Tests?:|Test Suites?:|test result:|# (?:tests|pass|fail))"
     r"|(?<!\d)\d+ (?:passed|failed|skipped|errors?)\b", re.IGNORECASE
@@ -747,8 +747,20 @@ def _pr(data: bytes) -> list[str]:
         return ["Invalid or incomplete gh pr view JSON; inspect the full log."]
 
 
-def _ci(lines: list[str]) -> list[str]:
+def _whole_rows(rows: list[str], budget: int) -> str:
+    """Never split a job URL, revision or check row to fit a preview."""
+    raw = "\n".join(rows).encode()
+    if len(raw) <= budget:
+        return raw.decode()
+    end = raw.rfind(b"\n", 0, max(0, budget - 3))
+    return raw[:end].decode() + "\n..." if end >= 0 else "..."[:budget]
+
+
+def _ci(lines: list[str], budget: int, *, brief: bool) -> str:
     """Collapse repeated gh pr checks snapshots; a new job URL is a distinct run."""
+    def unparsed(message: str) -> str:
+        return _clip("\n".join([message, *lines]).encode(), budget)
+
     order = ("fail", "cancel", "pending", "skipping", "pass")
     jobs: dict[tuple[str, str], tuple[str, str, str]] = {}
     failed = set()
@@ -759,29 +771,38 @@ def _ci(lines: list[str]) -> list[str]:
         if len(fields) < 4 or not fields[0] or fields[1] not in order:
             # A partial snapshot, transport error or different output format
             # cannot safely be presented as the final state of the checks.
-            return ["Unrecognized CI output; inspect log.", *lines]
+            return unparsed("Unrecognized CI output; inspect log.")
         name, status, elapsed, link = fields[:4]
         key = name, link
         if not link.strip() and key in jobs:
             # Two providers may use the same display name. Without job URLs
             # we cannot distinguish a state update from a different check.
-            return ["Repeated CI name without a job URL; inspect log.", *lines]
+            return unparsed("Repeated CI name without a job URL; inspect log.")
         if status in {"fail", "cancel"}:
             failed.add(key)
         jobs[key] = status, elapsed, fields[4] if len(fields) > 4 else ""
     if not jobs:
-        return ["No CI check rows; inspect log."]
+        return _clip(b"No CI check rows; inspect log.", budget)
     counts = Counter(status for status, _, _ in jobs.values())
     summary = ", ".join(f"{counts[k]} {k}" for k in order if counts[k])
-    rows = [f"Last seen: {len(jobs)} checks ({summary})"]
+    noun = "check" if brief and len(jobs) == 1 else "checks"
+    rows = [f"Last seen: {len(jobs)} {noun} ({summary})"]
+    if brief:
+        if not failed and counts["pass"] == len(jobs):
+            return _whole_rows(rows, budget)
+        earlier = len(failed) - counts["fail"] - counts["cancel"]
+        if earlier:
+            rows[0] += f"; {earlier} earlier failure/cancel"
     for key, (status, elapsed, detail) in sorted(jobs.items(), key=lambda pair: order.index(pair[1][0])):
         name, link = key
+        if brief and status == "pass" and key not in failed:
+            continue
         history = " (earlier failure/cancel)" if key in failed and status not in {"fail", "cancel"} else ""
         line = f"{status} {name} {elapsed}{history}"
         if status in {"fail", "cancel", "pending"} or history:
             line += f" {link} {detail}"
         rows.append(line.rstrip())
-    return rows
+    return _whole_rows(rows, budget) if brief else _clip("\n".join(rows).encode(), budget)
 
 
 def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
@@ -789,20 +810,15 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
     if view == "matches":
         return format_matches(data, budget)
     if view == "pr":
-        # All free text is JSON-escaped ASCII. Don't split a SHA or a check row.
-        text = "\n".join(_pr(data))
-        if len(text) <= budget:
-            return text
-        end = text.rfind("\n", 0, max(0, budget - 3))
-        return text[:end] + "\n..." if end >= 0 else "..."[:budget]
+        return _whole_rows(_pr(data), budget)
     if view == "json":
         rows = _json_rows(data, fields)
     else:
         lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
         if view == "diff":
             rows = _diff(lines)
-        elif view == "ci":
-            rows = _ci(lines)
+        elif view in {"ci", "ci-brief"}:
+            return _ci(lines, budget, brief=view == "ci-brief")
         elif view == "actions":
             rows = _actions(lines, budget)
         elif view == "unittest":

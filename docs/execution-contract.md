@@ -47,7 +47,7 @@ python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filen
 python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3
 python3 scripts/agent_bash.py --from-log /path/to/search.log --match-file 3 --match-start 25
 python3 scripts/agent_bash.py --view checks -- make test
-python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
+python3 scripts/agent_bash.py --view ci-brief --timeout 900 -- gh pr checks 42 --watch --interval 20
 python3 scripts/agent_bash.py --view auto --max-bytes 1200 -- gh run view 123 --log-failed
 python3 scripts/agent_bash.py --from-log /path/to/job.log --view actions --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
@@ -119,13 +119,18 @@ require at least 128 bytes and reject mixed or oversized logs. They never
 open paths mentioned in results. Avoid filenames containing newlines or
 ambiguous `:number:` separators.
 
-`ci` summarizes tab-separated `gh pr checks` output, including `--watch`.
-The last status for each check name and URL is shown, with failures first
-and links for failed, cancelled or pending checks. Different job URLs
-stay separate. Repeated names without job URLs are ambiguous and fall
-back to a marked preview. `auto` recognizes literal `gh pr checks` arguments. A
-snapshot describes observed rows only; check the process exit status.
-Use `--from-log PATH --view ci` to replay a watch without contacting GitHub.
+For counts and exceptions from `gh pr checks`, use `--view ci-brief`.
+It counts every observed job but omits routine pass rows. A job that
+previously failed or was cancelled stays visible even if it later passed.
+`...` marks omitted rows when a whole check and its link cannot fit.
+Use `--from-log PATH --view ci` for every job name and duration without
+contacting GitHub. `auto` selects `ci` for literal `gh pr checks` arguments.
+
+Both views use the last tab-separated status for each name and URL,
+including during `--watch`. Failures come first, with links for failed,
+cancelled or pending checks. Different job URLs stay separate. Repeated
+names without URLs are ambiguous and fall back to a marked preview.
+Counts describe observed rows only; check the process exit status.
 
 For a handoff that needs both revisions and checks, request one explicit
 `pr` snapshot. From the project checkout, set `shared` to the directory

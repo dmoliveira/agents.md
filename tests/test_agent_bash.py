@@ -747,6 +747,76 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("provider A", ambiguous)
         self.assertIn("provider B", ambiguous)
 
+    def test_brief_ci_counts_jobs_and_keeps_exceptions_in_whole_rows(self) -> None:
+        from scripts.output_views import format_view
+
+        raw = (
+            "test\tpending\t0\thttps://example.test/1\t\n"
+            "test\tpass\t4s\thttps://example.test/1\t\n"
+            "test\tcancel\t3s\thttps://example.test/2\t\n"
+            "test\tpass\t7s\thttps://example.test/2\tretry\n"
+            "docs\tskipping\t0\t\t\n"
+            "queue\tpending\t0\thttps://example.test/3\t\n"
+            "build\tcancel\t5s\thttps://example.test/4\t\n"
+            "café\tfail\t5s\thttps://example.test/5\tbad input\n"
+        ).encode()
+        summary = format_view(raw, "ci-brief", 800, fields=[])
+        self.assertEqual(len(summary.splitlines()), 6, summary)
+        head, failure, cancel, pending, skipped, recovered = summary.splitlines()
+        self.assertIn("6 checks (1 fail, 1 cancel, 1 pending, 1 skipping, 2 pass)", head)
+        self.assertIn("1 earlier failure/cancel", head)
+        self.assertNotIn("test/1", summary)
+        self.assertEqual(failure, "fail café 5s https://example.test/5 bad input")
+        self.assertIn("cancel build 5s https://example.test/4", cancel)
+        self.assertIn("pending queue 0 https://example.test/3", pending)
+        self.assertIn("skipping docs", skipped)
+        self.assertIn("pass test 7s (earlier failure/cancel) https://example.test/2 retry", recovered)
+        green = format_view(raw.partition(b"docs\t")[0], "ci-brief", 200, fields=[])
+        self.assertIn("2 checks (2 pass); 1 earlier failure/cancel", green)
+        self.assertIn(recovered, green)
+        first = f"{head}\n{failure}\n..."
+        budget = len(first.encode())
+        self.assertEqual(format_view(raw, "ci-brief", budget, fields=[]), first)
+        self.assertEqual(format_view(raw, "ci-brief", budget - 1, fields=[]), head + "\n...")
+
+    def test_brief_ci_keeps_ambiguous_output_and_transport_errors(self) -> None:
+        from scripts.output_views import format_view
+
+        passed = b"docs\tpass\t3s\t\t\n"
+        for raw in (b"", passed * 2, passed + b"gh: connection closed", passed + b"test\tfail\t"):
+            with self.subTest(raw=raw):
+                output = format_view(raw, "ci-brief", 200, fields=[])
+                self.assertEqual(output, format_view(raw, "ci", 200, fields=[]))
+                self.assertNotIn("Last seen:", output)
+
+    def test_brief_ci_keeps_exit_status_and_replays_passed_jobs_without_rerunning(self) -> None:
+        from scripts.output_views import MAX_SCAN, format_view
+
+        passed = "docs\tpass\t3s\thttps://example.test/1\t\nbuild\tpass\t9s\thttps://example.test/2\t\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            code = f"import sys; sys.stdout.write({passed!r}); sys.exit(8)"
+            args = ["--log-dir", tmp, "--view", "ci-brief", "--", sys.executable, "-c", code]
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(args), 8)
+            self.assertEqual(out.getvalue(), "Last seen: 2 checks (2 pass)")
+            (log,) = Path(tmp).glob("*.log")
+            self.assertEqual(log.read_text(), passed)
+            path = f"Preview (ci-brief); full output: {log.resolve()}"
+            self.assertIn(path, err.getvalue())
+            nested = (path + "\n" + "warning: noise\n" * 80 + "error: command failed\n").encode()
+            self.assertIn(path, format_view(nested, "checks", max(320, 3 * len(path.encode())), fields=[]))
+            with patch("scripts.agent_bash._spawn") as spawn:
+                with contextlib.redirect_stdout(io.StringIO()) as full:
+                    self.assertEqual(main(["--from-log", str(log), "--view", "ci"]), 0)
+                self.assertIn("pass build 9s", full.getvalue())
+                self.assertIn("pass docs 3s", full.getvalue())
+                log.write_bytes(b"PRIVATE" + b" " * MAX_SCAN)
+                with contextlib.redirect_stdout(io.StringIO()) as large:
+                    self.assertEqual(main(["--from-log", str(log), "--view", "ci-brief"]), 0)
+                self.assertIn("scan limit", large.getvalue())
+                self.assertNotIn("PRIVATE", large.getvalue())
+                spawn.assert_not_called()
+
     def test_actions_recovers_a_failed_command_and_the_callers_line_from_both_log_formats(self) -> None:
         from scripts.output_views import choose_view, format_view
 

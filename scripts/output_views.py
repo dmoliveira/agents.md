@@ -72,7 +72,7 @@ def _json_rows(data: bytes, fields: list[str]) -> list[str]:
     return result
 
 
-def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
+def _diagnostics(lines: list[str], *, frames: dict[str, str] | None = None) -> tuple[Counter[str], list[str]]:
     # Keep causes before warnings when the byte budget clips the middle.
     causes, failures, locations, warnings = (Counter() for _ in range(4))
     summaries = []
@@ -96,7 +96,10 @@ def _diagnostics(lines: list[str]) -> tuple[Counter[str], list[str]]:
         if match := FRAME.match(line):
             frame = f"{match[1]}:{match[2]}"
         elif EXCEPTION.match(text) or (frame and re.match(r"^[\w.]+:", line)):
-            causes[f"{text} | {frame}" if frame else text] += 1
+            cause = f"{text} | {frame}" if frame else text
+            causes[cause] += 1
+            if frame and frames is not None:
+                frames[cause] = frame
             set_diff = bool(SET_DIFF.match(text))
             frame = ""
         elif CHECK_FAILED.search(text) and index + 1 < len(lines) and lines[index + 1].lstrip().startswith("- "):
@@ -158,45 +161,125 @@ def _consistent_verdict(status: str, counts: Counter[str]) -> bool:
     return all(str(counts[key]) == reported.get(key, "0") for key in ("failures", "errors", "unexpected successes"))
 
 
-def _unittest(lines: list[str]) -> list[str]:
+def _failure_page(rows: list[str], details: dict[int, list[str]], start: int, budget: int) -> list[str]:
+    title = f"Unittest index ({len(details)}); --failure N"
+    # When possible include a single suite's totals. Never attribute the
+    # last suite's verdict to a whole batch of reports.
+    if len(rows) == len(details) + 3:
+        totals = "\n".join(rows[-2:])
+        if len((title + "\n" + totals).encode()) <= budget // 2:
+            title += "\n" + totals
+    return [_numbered_page(title, [rows[i] for i in details], start, budget, kind="failure")]
+
+
+def _fit_unittest(rows: list[str], details: dict[int, list[str]], locations: set[str], budget: int) -> list[str]:
+    """Try full diagnostics, then a compact rendering, then the numbered index."""
+    def expanded() -> list[str]:
+        result = []
+        for index, row in enumerate(rows):
+            result.append(row)
+            result.extend(details.get(index, ()))
+        return result
+
+    full = expanded()
+    if len(details) < 2 or len("\n".join(full).encode()) <= budget:
+        return full
+
+    # Repeated subtests often share a single long file:line. Factor it out
+    # only when the first exception of *every* block has that same location.
+    common = next(iter(locations)) if len(locations) == 1 else ""
+    if common:
+        rows[0] += "\nShared location: " + common
+    for block in details.values():
+        if common:
+            block[0] = block[0].removesuffix(" | " + common)
+        for i, line in enumerate(block):
+            text, separator, location = line.partition(" | ")
+            if SET_DIFF.fullmatch(text):
+                side = "first" if "in the first set" in text else "second"
+                prefix = "AssertionError: " if text.startswith("AssertionError: ") else ""
+                block[i] = f"{prefix}{side} only:" + separator + location
+    compact = expanded()
+    if len("\n".join(compact).encode()) <= budget:
+        return compact
+
+    # Reserve titles and verdicts first. Keep short causes in their original
+    # positions rather than letting one massive exception displace the rest.
+    rows[0] = f"Unittest index ({len(details)}); --failure N"
+    room = budget - len("\n".join(rows).encode())
+    if room < 0 and budget >= 128:
+        return _failure_page(rows, details, 1, budget)
+    if common:
+        header = "\nShared location: " + common
+        room -= len(header.encode())
+        if room > 0:
+            rows[0] += header
+    sizes = {i: sum(len(line.encode()) + 1 for line in block) for i, block in details.items()}
+    for i in sorted(sizes, key=sizes.get):
+        if sizes[i] <= room:
+            room -= sizes[i]
+        else:
+            del details[i]
+    return expanded()
+
+
+def _unittest(lines: list[str], budget: int, *, index_start: int | None = None) -> list[str]:
     """Only standard unittest reports, never unrelated console diagnostics or captured output."""
-    unavailable = ["Unittest report incomplete or unavailable; inspect the full log."]
-    rows = []
-    number = 0
+    def unavailable():
+        message = "Unittest report incomplete or unavailable; inspect the full log."
+        if index_start is not None:
+            raise ValueError(message)
+        return [message]
+
+    rows = ["Unittest only"]
+    details = {}
+    locations = set()
     for blocks, unexpected, end in _unittest_reports(lines):
         if end is None or end + 3 >= len(lines) or lines[end + 2]:
-            return unavailable
+            return unavailable()
         ran, status = lines[end + 1], lines[end + 3]
         if not re.fullmatch(r"Ran \d+ tests? in \d+(?:\.\d+)?s", ran):
-            return unavailable
+            return unavailable()
         counts = Counter("failures" if lines[start].startswith("FAIL: ") else "errors" for start, _ in blocks)
         counts["unexpected successes"] = len(unexpected)
         if not _consistent_verdict(status, counts):
-            return unavailable
+            return unavailable()
         for start, stop in blocks:
-            number += 1
             # Keep subtest parameters after the repeated qualified method name.
             title = re.sub(r"^((?:FAIL|ERROR): (\w+)) \([^()]+\.\2\)", r"\1", lines[start])
-            rows.append(f"#{number} {title}")
+            rows.append(f"#{len(details) + 1} {title}")
+            if index_start is not None:
+                details[len(rows) - 1] = []
+                continue
             body = []
             for line in lines[start + 1:stop]:
                 if line in {"Stdout:", "Stderr:", "=" * 70, "Slowest test durations"}:
                     break
                 body.append(line)
-            found, _ = _diagnostics(body)
+            frames = {}
+            found, _ = _diagnostics(body, frames=frames)
             found.pop("Traceback (most recent call last):", None)
-            rows.extend(found)
+            locations.add(frames.get(next(iter(found), ""), ""))
+            details[len(rows) - 1] = list(found)
         rows.extend([*unexpected, ran, status])
-    if not rows:
-        return unavailable
-    return ["Unittest only" + ("; replay with --failure N" if number else ""), *rows]
+    if len(rows) == 1:
+        return unavailable()
+    if index_start is not None:
+        return _failure_page(rows, details, index_start, budget)
+    if details:
+        rows[0] += "; replay with --failure N"
+    return _fit_unittest(rows, details, locations, budget)
 
 
-def format_failure(data: bytes, number: int, budget: int) -> str:
+def format_failure(data: bytes, number: int, budget: int, *, index: bool = False) -> str:
     """Replay exactly one unittest failure. Never fall back to the whole log."""
     if len(data) > MAX_SCAN:
         raise ValueError("failure selection exceeds 4 MiB scan limit")
     lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
+    if index:
+        if budget < 128:
+            raise ValueError("failure index needs at least 128 bytes")
+        return "\n".join(_unittest(lines, budget, index_start=number))
     blocks = _unittest_blocks(lines)
     if not 1 <= number <= len(blocks):
         raise ValueError(f"failure #{number} unavailable ({len(blocks)} in completed unittest reports)")
@@ -244,23 +327,23 @@ def _checks(lines: list[str], previous: bytes | None, budget: int) -> list[str]:
     return [f"{len(found)} distinct diagnostic lines", *found, *summary]
 
 
-def _match_page(title: str, rows: list[str], start: int, budget: int) -> str:
+def _numbered_page(title: str, rows: list[str], start: int, budget: int, *, kind: str = "match") -> str:
     """Fit complete rows, reserving the next ordinal when more remain."""
     if not 1 <= start <= len(rows):
-        raise ValueError(f"match start unavailable ({len(rows)} rows)")
+        raise ValueError(f"{kind} start unavailable ({len(rows)} rows)")
     result = bytearray(title.encode())
     for index in range(start - 1, len(rows)):
         line = b"\n" + rows[index].encode()
-        more = f"\n[more: --match-start {index + 2}]".encode() if index + 1 < len(rows) else b""
+        more = f"\n[more: --{kind}-start {index + 2}]".encode() if index + 1 < len(rows) else b""
         room = budget - len(result) - len(more)
         if len(line) > room:
             if index == start - 1:
-                # A single huge path or hit must not prevent forward progress.
+                # A single huge row must not prevent forward progress.
                 if room < 8:
                     return _clip(bytes(result) + line + more, budget)
                 result.extend(line[:room - 3].decode(errors="ignore").encode() + b"...")
             else:
-                more = f"\n[more: --match-start {index + 1}]".encode()
+                more = f"\n[more: --{kind}-start {index + 1}]".encode()
             return (bytes(result) + more).decode()
         result.extend(line)
     return result.decode()
@@ -288,7 +371,7 @@ def format_matches(data: bytes, budget: int, *, file: int | None = None, start: 
         title = f"#{file} {name} ({len(hits)} matches)"
         if len(title.encode()) > budget // 2:
             title = _clip(title.encode(), budget // 2)
-        return _match_page(title, hits, 1 if start is None else start, budget)
+        return _numbered_page(title, hits, 1 if start is None else start, budget)
     title = f"{len(lines)} matches in {len(groups)} files"
     if not groups and not selecting:
         return _clip(title.encode(), budget)
@@ -303,7 +386,7 @@ def format_matches(data: bytes, budget: int, *, file: int | None = None, start: 
         hint = "; first 3 per file, --match-file N"
         if len("\n".join([title + hint, *samples]).encode()) <= budget:
             title += hint
-    return _match_page(title, samples, 1 if start is None else start, budget)
+    return _numbered_page(title, samples, 1 if start is None else start, budget)
 
 
 def _diff(lines: list[str]) -> list[str]:
@@ -373,7 +456,7 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
         elif view == "ci":
             rows = _ci(lines)
         elif view == "unittest":
-            rows = _unittest(lines)
+            rows = _unittest(lines, budget)
         else:
             rows = _checks(lines, previous, budget)
     return _clip("\n".join(rows).encode(errors="replace"), budget)

@@ -15,6 +15,125 @@ from scripts.agent_bash import main, run_bash
 
 
 class AgentBashTests(unittest.TestCase):
+    def test_unittest_index_pages_complete_labels_and_advances_past_a_wide_subtest(self) -> None:
+        import re
+
+        class Lots(unittest.TestCase):
+            def test_item(self):
+                for i in range(16):
+                    with self.subTest(key="界" * 300 if i == 5 else i):
+                        self.fail(f"item {i}")
+
+        log = io.StringIO()
+        unittest.TextTestRunner(stream=log).run(Lots("test_item"))
+        data = log.getvalue().encode()
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            saved = Path(tmp) / "suite.log"
+            saved.write_bytes(data)
+            args = ["--from-log", str(saved), "--max-bytes", "190"]
+            seen = []
+            cursor = []
+            while True:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main([*args, "--view", "unittest", *cursor]), 0)
+                page = out.getvalue()
+                self.assertLessEqual(len(page.encode()), 190)
+                self.assertIn("FAILED (failures=16)", page)
+                labels = [line for line in page.splitlines() if line.startswith("#")]
+                self.assertTrue(labels)
+                seen.extend(labels)
+                more = re.search(r"\[more: --failure-start (\d+)\]$", page)
+                if not more:
+                    break
+                self.assertEqual(int(more[1]), len(seen) + 1)
+                self.assertLess(len(seen), 16)
+                cursor = ["--failure-start", more[1]]
+            self.assertEqual(len(seen), 16)
+            for n, title in enumerate(seen, 1):
+                if n == 6:
+                    self.assertTrue(title.startswith("#6 FAIL: test_item") and title.endswith("..."))
+                else:
+                    self.assertEqual(title, f"#{n} FAIL: test_item (key={n - 1})")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*args, "--failure", "11"]), 0)
+            self.assertIn("item 10", out.getvalue())
+            self.assertEqual(saved.read_bytes(), data)
+            spawn.assert_not_called()
+
+    def test_failure_index_rejects_incomplete_logs_and_conflicting_selectors(self) -> None:
+        from scripts.output_views import MAX_SCAN, format_failure
+
+        complete = ("=" * 70 + "\nFAIL: test_bad\n" + "-" * 70 + "\nAssertionError: PRIVATE\n"
+                    + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n").encode()
+        for data, start in ((complete, 0), (complete, 2), (complete[:-12], 1), (complete + b"x" * MAX_SCAN, 1)):
+            with self.assertRaises(ValueError) as caught:
+                format_failure(data, start, 200, index=True)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+        with contextlib.redirect_stderr(io.StringIO()):
+            for extra in (["--failure", "1"], ["--match-file", "1"], ["--max-bytes", "127"],
+                          ["--view", "checks"], ["--", "false"]):
+                with self.assertRaises(SystemExit):
+                    main(["--from-log", "suite.log", "--failure-start", "2", *extra])
+
+    def test_tight_unittest_view_keeps_middle_subtests_and_both_set_directions(self) -> None:
+        from scripts.output_views import format_failure, format_view
+
+        class Inventory(unittest.TestCase):
+            def test_items(self):
+                for row in range(1, 8):
+                    with self.subTest(row=row):
+                        self.assertSetEqual({f"only-{row}"}, {f"other-{row}"})
+
+        log = io.StringIO()
+        unittest.TextTestRunner(stream=log).run(Inventory("test_items"))
+        data = log.getvalue().encode()
+        full = format_view(data, "unittest", len(data), fields=[])
+        self.assertEqual(full.count("Items in the first set"), 7)
+        self.assertEqual(full.count("test_agent_bash.py:"), 7)
+        compact = format_view(data, "unittest", 1200, fields=[])
+        self.assertEqual(compact.count("test_agent_bash.py:"), 1)
+        self.assertLessEqual(len(compact.encode()), 1200)
+        index = format_view(data, "unittest", 350, fields=[])
+        self.assertLessEqual(len(index.encode()), 350)
+        for i in range(1, 8):
+            title = f"#{i} FAIL: test_items (row={i})"
+            self.assertIn(title, index)
+            self.assertIn(f"{title}\nAssertionError: first only:\n'only-{i}'\nsecond only:\n'other-{i}'", compact)
+        self.assertIn("FAILED (failures=7)", index)
+        self.assertIn("--failure N", index)
+        detail = format_failure(data, 4, 1200)
+        self.assertIn("(row=4)", detail)
+        self.assertIn("'other-4'", detail)
+        self.assertNotIn("'other-5'", detail)
+
+    def test_unittest_index_keeps_short_causes_and_does_not_invent_a_shared_location(self) -> None:
+        from scripts.output_views import format_view
+
+        class Mixed(unittest.TestCase):
+            def test_first(self):
+                raise ValueError("missing cursor")
+
+            def test_long(self):
+                self.fail("界" * 3000)
+
+            def test_last(self):
+                self.fail("invalid page")
+
+        log = io.StringIO()
+        runner = unittest.TextTestRunner(stream=log)
+        runner.run(Mixed("test_first"))
+        runner.run(unittest.TestSuite([Mixed("test_long"), Mixed("test_last")]))
+        raw = log.getvalue().encode()
+        preview = format_view(raw, "unittest", 820, fields=[])
+        self.assertLessEqual(len(preview.encode()), 820)
+        self.assertNotIn("Shared location", preview)
+        self.assertIn("#1 ERROR: test_first\nValueError: missing cursor", preview)
+        self.assertIn("FAILED (errors=1)", preview)
+        self.assertIn("#2 FAIL: test_long", preview)
+        self.assertIn("#3 FAIL: test_last\nAssertionError: invalid page", preview)
+        self.assertIn("FAILED (failures=2)", preview)
+        self.assertEqual(preview.count("test_agent_bash.py:"), 2)
+
     def test_unittest_view_selects_complete_reports_and_preserves_failure_numbers(self) -> None:
         class Cases(unittest.TestCase):
             def test_ok(self):

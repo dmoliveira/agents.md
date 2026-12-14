@@ -214,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fields", help="comma-separated top-level JSON fields (default: keys only)")
     parser.add_argument("--from-log", type=Path, help="preview a saved log without starting a command")
     parser.add_argument("--failure", type=int, metavar="N", help="show numbered unittest failure N from --from-log")
+    parser.add_argument("--failure-start", type=int, metavar="N", help="start the unittest index at failure N")
     parser.add_argument("--match-file", type=int, metavar="N", help="replay numbered search file N from --from-log")
     parser.add_argument("--match-start", type=int, metavar="N", help="first file, or first hit inside --match-file")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
@@ -237,6 +238,10 @@ def main(argv: list[str] | None = None) -> int:
                                      or args.since_log or args.fields is not None):
         parser.error("--failure needs --from-log and a positive index, without other projections")
     matches = args.match_file is not None or args.match_start is not None
+    if args.failure_start is not None and (not args.from_log or args.view not in {"raw", "unittest"}
+                                           or args.failure is not None or matches or args.failure_start < 1
+                                           or args.max_bytes < 128):
+        parser.error("--failure-start needs --from-log, a positive index, at least 128 bytes and no other selectors")
     if matches and (not args.from_log or args.view not in {"raw", "matches"} or args.failure is not None
                     or args.since_log or args.fields is not None or args.max_bytes < 128):
         parser.error("match selectors require --from-log, at least 128 bytes and no other projections")
@@ -263,8 +268,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("previous log exceeds 4 MiB scan limit")
         if args.from_log:
             with _open_log(args.from_log) as fd:
-                if args.failure is not None:
-                    output = views.format_failure(os.pread(fd, views.MAX_SCAN + 1, 0), args.failure, args.max_bytes)
+                if args.failure is not None or args.failure_start is not None:
+                    output = views.format_failure(os.pread(fd, views.MAX_SCAN + 1, 0), args.failure or args.failure_start,
+                                                  args.max_bytes, index=args.failure_start is not None)
                 elif matches:
                     output = views.format_matches(os.pread(fd, views.MAX_SCAN + 1, 0), args.max_bytes,
                                                   file=args.match_file, start=args.match_start)

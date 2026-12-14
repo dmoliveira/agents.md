@@ -106,13 +106,18 @@ def _open_log(path: Path):
 
 
 def _preview(fd: int, budget: int | None, view: str, fields: list[str] | None,
-             previous: bytes | None) -> tuple[str, bool]:
+             previous: bytes | None, *, succeeded: bool = False) -> tuple[str, bool]:
     """Return the preview and whether the original log is needed for expansion."""
     size = os.fstat(fd).st_size
     if view != "raw" and budget and (size or previous is not None or view in {"unittest", "pr"}):
         if size <= views.MAX_SCAN:
-            return views.format_view(os.pread(fd, size, 0), view, budget,
-                                     fields=fields or [], previous=previous), True
+            data = os.pread(fd, size, 0)
+            output = views.format_view(data, view, budget, fields=fields or [], previous=previous)
+            # The line-oriented view drops one final LF. Compare bytes so
+            # ANSI stripping, CRLF and UTF-8 replacement still keep a log.
+            complete = (succeeded and view == "checks" and previous is None
+                        and len(data) == size <= budget and data.removesuffix(b"\n") == output.encode())
+            return output, not complete
         if view in {"json", "pr", "unittest"} or previous is not None:
             return "View exceeds 4 MiB scan limit; inspect the full log."[:budget], True
     encoded = None
@@ -185,7 +190,7 @@ def run_bash(
         if return_code is None:
             return RunResult(log_file, True, process_id, None, "")
 
-        output, keep = _preview(log_fd, max_bytes, view, fields, previous)
+        output, keep = _preview(log_fd, max_bytes, view, fields, previous, succeeded=return_code == 0)
         if keep:
             return RunResult(log_file, False, None, return_code, output)
     log_file.unlink(missing_ok=True)

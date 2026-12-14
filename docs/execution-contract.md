@@ -36,7 +36,11 @@ older hosts fall back to polling within the same timeout.
 For noisy commands, select a view **before** the command. Commands still
 execute once and retain their exit status. A filtered result is a preview;
 stderr points to the private original, including stderr. Keep those logs
-local. A detached process always returns its PID and raw log instead.
+local. For a successful `checks` command, including one selected by
+`auto`, there is no replay path when the whole output fits and the view
+reproduces it byte for byte apart from one final newline. Failed checks,
+changed previews and `--since-log` comparisons keep their logs. A detached
+process always returns its PID and raw log instead.
 
 ```bash
 python3 scripts/agent_bash.py --view auto --max-bytes 2400 -- rg -n --with-filename 'run_bash' scripts

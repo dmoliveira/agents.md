@@ -68,6 +68,15 @@ separate nonempty lists. The evaluator checks request counts and token
 sums against task totals. It derives initial counts from the first pair
 of each session and checks any explicit initial counts against them.
 
+For a single session with multiple user messages, also pass
+`"user_turn_steps": [2, 1]` for the example above if the first two model
+requests answered the first message and the last request answered the
+second. Each count must be a positive integer and the sum must equal
+`turns`. Omission means one user message, so a grouped question can
+be compared with a split question. Keep the order of corresponding
+messages consistent. The evaluator cannot infer message boundaries from
+token counts and does not accept a flat list of steps for multiple sessions.
+
 For unavailable pricing, omit `cost_usd` or use `null`. A measured `0` counts
 as priced. If an exporter uses zero as a placeholder, pass `--zero-cost-unknown`
 to treat all zero prices in both runs as unknown. For data mixing free and
@@ -124,16 +133,26 @@ reads on both sides. Its `prompt_tokens`, `cached_prompt_tokens` and
 the `followup` phase. The full report also includes
 `tasks.<id>.delta.followups`. Empty groups and raw request lists are omitted.
 
-- `paired`: the same follow-up position within a single-session task.
-  `lost_read_positions` counts changes from positive reads to zero;
-  `gained_read_positions` counts the reverse. The brief verdict shows
-  both when gains and losses would otherwise mask each other.
-- `extra`: trailing follow-ups on the longer side of a single-session
-  pair. Grouping happens per task before summing, even when total turns tie.
+- `paired`: the same follow-up position within the same user message.
+- `resumed`: the first request for a later user message present on both
+  sides. It counts toward follow-ups, not session startup.
+- `extra`: unmatched follow-ups within a message. These can occur in
+  the middle of a session, even when total request counts tie.
+- `extra_resume`: the first request for a later message on only one side.
 - `multi_session`: all follow-ups for tasks with multiple sessions on
   either side. Session order does not identify corresponding work.
 
-For example, compare the three-turn example above with
+Only `paired` and `resumed` track `lost_read_positions` (positive reads
+to zero) and `gained_read_positions` (the reverse). The brief verdict
+shows both when gains and losses would otherwise mask each other.
+
+For example, compare `[3, 1]` with `[2, 1]`. If the first message now
+needs one fewer tool result, the third baseline request is `extra`.
+The fourth baseline request matches the third candidate request under
+`resumed`. A cache hit on that resumed request cannot be mistaken for a
+new hit on the skipped step.
+
+Without message boundaries, compare the three-request example above with
 `[[[1450, 0], [1550, 0]]]`. The brief verdict shows:
 
 ```text

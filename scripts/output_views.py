@@ -14,7 +14,11 @@ DIAGNOSTIC = re.compile(
     re.IGNORECASE,
 )
 WARNING = re.compile(r"\bwarnings?\b", re.IGNORECASE)
-LOCATION = re.compile(r"^-->|(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]")
+LOCATION = re.compile(r"(?<![\w./-])[\w./-]+:\d+(?::\d+)?[: ]")
+ISO_TIMESTAMP = re.compile(
+    r"(?<![\w./-])\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d"
+    r"(?:[.,]\d+)?(?:[Zz]|[+-]\d\d:?\d\d)?(?![\w./-]|:\d)"
+)
 FRAME = re.compile(r'^\s+File "(.+)", line (\d+)')
 EXCEPTION = re.compile(r"^(?:[\w.]+(?:Error|Exception|Interrupt)|Exception|SystemExit)(?::|$)")
 ACTION_TIME = re.compile(r"\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z ")
@@ -98,6 +102,9 @@ def _diagnostics(lines: list[str], *, frames: dict[str, str] | None = None) -> t
         if not text:
             frame = ""
             continue
+        # A clock can look like file:line:column or turn "12:34:56 error"
+        # into a test total. Classify without it but keep the original line.
+        probe = ISO_TIMESTAMP.sub(" ", text) if ":" in text and "-" in text else text
         if match := FRAME.match(line):
             frame = f"{match[1]}:{match[2]}"
         elif EXCEPTION.match(text) or (frame and re.match(r"^[\w.]+:", line)):
@@ -110,13 +117,13 @@ def _diagnostics(lines: list[str], *, frames: dict[str, str] | None = None) -> t
         elif CHECK_FAILED.search(text) and index + 1 < len(lines) and lines[index + 1].lstrip().startswith("- "):
             causes[text] += 1
             bullets = True
-        elif SUMMARY.search(text):
+        elif SUMMARY.search(probe):
             summaries.append(text)
         elif WARNING.search(text):
             warnings[text] += 1
         elif DIAGNOSTIC.search(text):
             failures[text] += 1
-        elif LOCATION.search(text):
+        elif text.startswith("-->") or (":" in probe and LOCATION.search(probe)):
             locations[text] += 1
     found = causes
     for group in (failures, locations, warnings):

@@ -7,8 +7,9 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +139,13 @@ def _parse_runs(rows: Any, label: str, *, zero_cost_unknown: bool) -> dict[str, 
             parsed[task_id].update(initial_prompt_tokens=first, initial_cached_prompt_tokens=reads)
         if "session_prompts" in row:
             _session_prompts(row["session_prompts"], parsed[task_id], task_id)
+        if "user_turn_steps" in row:
+            steps = row["user_turn_steps"]
+            if len(row.get("session_prompts", [])) != 1:
+                raise ValueError(f"{task_id}: user_turn_steps requires exactly one session")
+            if not isinstance(steps, list) or any(type(n) is not int or n < 1 for n in steps) or sum(steps) != turns:
+                raise ValueError(f"{task_id}: user_turn_steps must be positive integers summing to turns")
+            parsed[task_id]["user_turn_steps"] = steps
         if "elapsed_seconds" in row:
             seconds = row["elapsed_seconds"]
             if type(seconds) not in (float, int) or seconds < 0 or not math.isfinite(seconds):
@@ -211,20 +219,41 @@ def _phase_deltas(before: dict, after: dict) -> dict[str, dict[str, int]]:
     return {"initial": initial, "followup": followup}
 
 
-def _followup_deltas(before: list, after: list) -> dict[str, Counter]:
-    """Pair by ordinal within one task. Never align different worker sessions."""
-    single = len(before) == len(after) == 1
+def _followup_positions(before: dict, after: dict) -> Iterator[tuple[str, list | None, list | None]]:
+    """Match step ordinals within each user message, never across worker sessions."""
+    left, right = before["session_prompts"], after["session_prompts"]
+    if len(left) != 1 or len(right) != 1:
+        for session in left:
+            for pair in islice(session, 1, None):
+                yield "multi_session", pair, None
+        for session in right:
+            for pair in islice(session, 1, None):
+                yield "multi_session", None, pair
+        return
+
+    # The runner omits the boundary list for a single user message.
+    sizes = zip_longest(before.get("user_turn_steps", [before["turns"]]),
+                        after.get("user_turn_steps", [after["turns"]]), fillvalue=0)
+    baseline, candidate = iter(left[0]), iter(right[0])
+    for message, (n, m) in enumerate(sizes):
+        pairs = zip_longest(islice(baseline, n), islice(candidate, m))
+        for step, (a, b) in enumerate(pairs):
+            if message == step == 0:
+                continue  # Already counted in the initial phase.
+            matched = a is not None and b is not None
+            if step == 0:
+                yield "resumed" if matched else "extra_resume", a, b
+            else:
+                yield "paired" if matched else "extra", a, b
+
+
+def _followup_deltas(before: dict, after: dict) -> dict[str, Counter]:
     groups: dict[str, Counter] = {}
-    left = (pair for session in before for pair in session[1:])
-    right = (pair for session in after for pair in session[1:])
-    for a, b in zip_longest(left, right):
-        group = "paired" if a is not None and b is not None else "extra"
-        if not single:
-            group = "multi_session"
+    for group, a, b in _followup_positions(before, after):
         if group not in groups:
             groups[group] = Counter()
         counts = groups[group]
-        if group == "paired":
+        if group in ("paired", "resumed"):
             counts["lost_read_positions"] += a[1] > 0 and b[1] == 0
             counts["gained_read_positions"] += a[1] == 0 and b[1] > 0
         for arm, pair, sign in (("baseline", a, -1), ("candidate", b, 1)):
@@ -364,7 +393,7 @@ def compare_results(
             if deltas[key] > 0:
                 higher[task_id] = deltas[key]
         if measured:
-            positions = _followup_deltas(baseline[task_id]["session_prompts"], candidate[task_id]["session_prompts"])
+            positions = _followup_deltas(baseline[task_id], candidate[task_id])
             for group, counts in positions.items():
                 # Counter addition would discard zero and negative token deltas.
                 followups.setdefault(group, Counter()).update(counts)
@@ -479,7 +508,7 @@ def brief_report(report: dict[str, Any]) -> str:
         ))
     if followups := comparison.get("followups"):
         parts = []
-        for group in ("paired", "extra", "multi_session"):
+        for group in ("paired", "resumed", "extra", "extra_resume", "multi_session"):
             if group not in followups:
                 continue
             counts = followups[group]

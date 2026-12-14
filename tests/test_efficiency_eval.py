@@ -32,6 +32,63 @@ def row(
 
 
 class EfficiencyEvaluationTests(unittest.TestCase):
+    def test_removed_intermediate_request_does_not_look_like_a_gained_read_on_resume(self) -> None:
+        first, tool, extra, resume = [1400, 0], [1600, 1280], [1800, 0], [2000, 1536]
+        before = dict(row("PRIVATE", turns=4, prompt_tokens=6800, cached_prompt_tokens=2816),
+                      session_prompts=[[first, tool, extra, resume]], user_turn_steps=[3, 1])
+        after = dict(row("PRIVATE", turns=3, prompt_tokens=5000, cached_prompt_tokens=2816),
+                     session_prompts=[[first, tool, resume]], user_turn_steps=[2, 1])
+        data = {"baseline": [before], "candidate": [after]}
+        report = compare_results(data, compact=True, strict_tasks=True)
+        self.assertTrue(report["passed"])
+        groups = report["comparison"]["followups"]
+        self.assertEqual(groups, compare_results(data)["tasks"]["PRIVATE"]["delta"]["followups"])
+        for group in ("paired", "resumed"):
+            self.assertEqual(groups[group]["baseline_requests"], 1)
+            self.assertEqual(groups[group]["gained_read_positions"], 0)
+            self.assertEqual(groups[group]["cached_prompt_tokens"], 0)
+        self.assertEqual(groups["extra"]["uncached_prompt_tokens"], -1800)
+        self.assertIn("resumed 1/1 -> 1/1 (reads +0, uncached +0)", brief_report(report))
+        self.assertNotIn("PRIVATE", brief_report(report))
+        self.assertNotIn("user_turn_steps", json.dumps(report))
+        reverse = compare_results({"baseline": [after], "candidate": [before]})
+        self.assertEqual(reverse["flags"][0]["code"], "turn_count_regression")
+        self.assertEqual(reverse["comparison"]["followups"]["extra"]["uncached_prompt_tokens"], 1800)
+
+    def test_same_request_count_can_hide_an_extra_step_and_a_removed_message(self) -> None:
+        first, step, resume, result = [20, 0], [10, 0], [30, 25], [40, 25]
+        before = dict(row("task", turns=4), session_prompts=[[first, resume, result, step]],
+                      user_turn_steps=[1, 2, 1])
+        after = dict(row("task", turns=4), session_prompts=[[first, step, resume, result]],
+                     user_turn_steps=[2, 2])
+        report = compare_results({"baseline": [before], "candidate": [after]}, compact=True)
+        groups = report["comparison"]["followups"]
+        self.assertEqual(groups["extra"]["uncached_prompt_tokens"], 10)
+        self.assertEqual(groups["extra_resume"]["uncached_prompt_tokens"], -10)
+        self.assertEqual(groups["resumed"]["lost_read_positions"], 0)
+        self.assertEqual(groups["paired"]["gained_read_positions"], 0)
+        for key, value in report["comparison"]["prompt_delta_by_phase"]["followup"].items():
+            self.assertEqual(sum(group[key] for group in groups.values()), value)
+
+    def test_grouped_message_with_no_boundaries_does_not_pair_with_a_resumption(self) -> None:
+        grouped = dict(row("lookup"), session_prompts=[[[30, 0], [30, 20], [40, 30]]])
+        split = dict(grouped, user_turn_steps=[2, 1])
+        report = compare_results({"baseline": [split], "candidate": [grouped]}, compact=True)
+        groups = report["comparison"]["followups"]
+        self.assertNotIn("resumed", groups)
+        self.assertEqual(groups["paired"]["baseline_requests"], 1)
+        self.assertIn("extra_resume 1/1 -> none (reads -30, uncached -10)", brief_report(report))
+        self.assertIn("extra none -> 1/1 (reads +30, uncached +10)", brief_report(report))
+
+    def test_rejects_invalid_or_ambiguous_user_turn_steps(self) -> None:
+        good = dict(row("task"), session_prompts=[[[30, 0], [30, 20], [40, 30]]])
+        invalid = (None, [], 3, "3", [2], [2, 2], [0, 3], [-1, 4], [True, 2], [1.0, 2], [[3]])
+        for bad in [*(dict(good, user_turn_steps=v) for v in invalid),
+                    dict(row("task"), user_turn_steps=[2, 1]),
+                    dict(good, user_turn_steps=[2, 1], session_prompts=[[[30, 0], [30, 20]], [[40, 30]]])]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "user_turn_steps"):
+                compare_results({"baseline": [good], "candidate": [bad]})
+
     def test_fewer_requests_and_lost_reads_at_common_positions_are_separate(self) -> None:
         before = dict(row("PRIVATE_A", turns=3, prompt_tokens=4800, cached_prompt_tokens=2800),
                       session_prompts=[[[1500, 0], [1600, 1400], [1700, 1400]]])
@@ -75,7 +132,7 @@ class EfficiencyEvaluationTests(unittest.TestCase):
             self.assertEqual(sum(group[key] for group in groups.values()), value)
 
     def test_does_not_pair_worker_sessions_with_direct_requests(self) -> None:
-        one = dict(row("direct", turns=2), session_prompts=[[[60, 20], [40, 30]]])
+        one = dict(row("direct", turns=2), session_prompts=[[[60, 20], [40, 30]]], user_turn_steps=[1, 1])
         split = dict(row("direct"), session_prompts=[[[20, 10]], [[30, 0], [50, 40]]],
                      initial_prompt_tokens=50, initial_cached_prompt_tokens=10)
         report = compare_results({"baseline": [one], "candidate": [split]}, compact=True)

@@ -46,6 +46,7 @@ python3 scripts/agent_bash.py --view checks -- make test
 python3 scripts/agent_bash.py --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view checks --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --view unittest --max-bytes 1200
+python3 scripts/agent_bash.py --from-log /path/to/check.log --failure-start 8 --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
 python3 scripts/agent_bash.py --view diff -- git --no-pager diff -- src
@@ -73,6 +74,16 @@ verdict. If a report is missing, cut off or inconsistent, inspect the
 original log. For commands with independent build or setup checks, use
 `--view checks` to include their diagnostics as well. A test report's
 `OK` describes that suite; the process exit status covers the whole command.
+
+If multiple failures exceed the preview budget, `unittest` first shares
+repeated locations and shortens set differences to `first only` and
+`second only`. If needed it reserves space for the numbered titles and
+totals before including shorter diagnostics. When even the index is too
+long, follow `[more: --failure-start N]` on that same saved log. Index
+pages list failure titles, with single-suite totals when space permits.
+`--failure-start 1` requests the index directly. Paging needs at least
+128 bytes. A title ending in `...` was shortened; use `--failure N`
+with a larger budget to inspect that block.
 
 `auto` recognizes literal `git diff`, `git --no-pager diff`, `rg` and common
 test/build argv including `python3 -B -m unittest`. Choose the view explicitly

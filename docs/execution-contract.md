@@ -198,6 +198,9 @@ Give each host CLI only its objective, printed base SHA, literal owned paths,
 acceptance check and the portable return format. No nested delegation.
 Check all writers in the batch together. After they finish, run the same
 command with `--verify <full-base-sha>`.
+The checker reads the parent first, then overlaps Git reads for up to
+four writer worktrees at once. Counts and the first reported error follow
+`--lane` order. Keep the worktrees idle during each check.
 Inspect the actual diffs and integrate once, then run the combined checks.
 Stop and reconcile any mismatch before integrating. If work depends on the
 same file, serialize it from the start.

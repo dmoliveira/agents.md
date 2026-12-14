@@ -6,6 +6,7 @@ import argparse
 import os
 import subprocess
 import unicodedata
+from contextlib import closing
 from pathlib import Path
 
 MAX_WORKERS = 8
@@ -73,6 +74,40 @@ def snapshot(root: Path) -> tuple[str, bytes, set[Path]]:
     return head, branch, paths
 
 
+def committed_paths(root: Path, base: str, head: str) -> set[Path]:
+    # An index reversal must not erase an out-of-scope committed edit.
+    git(root, "merge-base", "--is-ancestor", base, head)
+    paths = git(root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                "--no-textconv", base, head, "--", ".")
+    return {Path(os.fsdecode(p)) for p in paths.split(b"\0") if p}
+
+
+def writer_snapshots(parent: Path, repo: Path, lanes: list[list[str]], verify: str | None):
+    """Read each writer independently, returning results and errors in lane order."""
+    def read(lane: list[str]):
+        directory, *entries = lane
+        root = Path(directory).resolve(strict=True)
+        if root == parent or identity(root) != repo:
+            raise ValueError("each writer needs a distinct worktree of this repository")
+        head, branch, actual = snapshot(root)
+        delta = None
+        if pool and verify is not None and head != verify:
+            # Only the parent waits on these futures, in input order, after
+            # checking branch and path ownership. No worker waits on the pool.
+            delta = pool.submit(committed_paths, root, verify, head)
+        return root, entries, head, branch, actual, delta
+
+    if len(lanes) == 1:
+        pool = None
+        yield from map(read, lanes)
+        return
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(4, len(lanes))) as pool:
+        yield from pool.map(read, lanes)
+
+
 def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str | None) -> str:
     if not 1 <= len(lanes) <= MAX_WORKERS:
         raise ValueError(f"use 1 to {MAX_WORKERS} workers")
@@ -89,39 +124,34 @@ def check(parent: Path, lanes: list[list[str]], shared: list[str], verify: str |
     roots = {parent}
     branches = {b"(detached)", b"main", b"master", parent_branch}
     counts = []
-    for directory, *entries in lanes:
-        root = Path(directory).resolve(strict=True)
-        if root in roots or identity(root) != repo:
-            raise ValueError("each writer needs a distinct worktree of this repository")
-        roots.add(root)
-        head, branch, actual = snapshot(root)
-        if branch in branches:
-            raise ValueError("each writer needs a distinct task branch")
-        branches.add(branch)
-        if not entries:
-            raise ValueError("missing worker paths")
-        owned = [claim(p) for p in entries]
-        for path in owned:
-            if (root / path).resolve() != root / path:
-                raise ValueError("linked paths cannot be reserved")
-            key = folded(path)
-            if any(key.is_relative_to(p) or p.is_relative_to(key) for p in reserved):
-                raise ValueError("overlapping worker, parent or shared path")
-        reserved.extend(folded(p) for p in owned)
-        if verify is None and (head != base or actual):
-            raise ValueError("start each worker clean at the parent's HEAD")
-        if verify is not None:
-            if head != base:
-                # Compare the captured commits separately: an index reversal
-                # must not erase an out-of-scope committed edit.
-                git(root, "merge-base", "--is-ancestor", base, head)
-                paths = git(root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
-                            "--no-textconv", base, head, "--", ".")
-                actual.update(Path(os.fsdecode(p)) for p in paths.split(b"\0") if p)
-            outside = [p for p in actual if not any(p.is_relative_to(o) for o in owned)]
-            if outside:
-                raise ValueError(f"worker {len(counts) + 1}: {len(outside)} out-of-scope paths")
-        counts.append(len(actual))
+    # Close the pool even when a caller keeps the validation traceback.
+    with closing(writer_snapshots(parent, repo, lanes, verify)) as states:
+        for root, entries, head, branch, actual, delta in states:
+            if root in roots:
+                raise ValueError("each writer needs a distinct worktree of this repository")
+            roots.add(root)
+            if branch in branches:
+                raise ValueError("each writer needs a distinct task branch")
+            branches.add(branch)
+            if not entries:
+                raise ValueError("missing worker paths")
+            owned = [claim(p) for p in entries]
+            for path in owned:
+                if (root / path).resolve() != root / path:
+                    raise ValueError("linked paths cannot be reserved")
+                key = folded(path)
+                if any(key.is_relative_to(p) or p.is_relative_to(key) for p in reserved):
+                    raise ValueError("overlapping worker, parent or shared path")
+            reserved.extend(folded(p) for p in owned)
+            if verify is None and (head != base or actual):
+                raise ValueError("start each worker clean at the parent's HEAD")
+            if verify is not None:
+                if head != base:
+                    actual.update(delta.result() if delta else committed_paths(root, base, head))
+                outside = [p for p in actual if not any(p.is_relative_to(o) for o in owned)]
+                if outside:
+                    raise ValueError(f"worker {len(counts) + 1}: {len(outside)} out-of-scope paths")
+            counts.append(len(actual))
     return f"base={base} changed={','.join(map(str, counts))}"
 
 

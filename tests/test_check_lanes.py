@@ -43,6 +43,41 @@ class LanesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "worker 8: .*out-of-scope"):
                 check(parent, lanes, ["docs"], base)
 
+    def test_committed_and_pending_changes_stay_in_lane_order_on_multiple_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            parent = root / "parent"
+            parent.mkdir()
+            git(parent, "init", "-b", "main")
+            git(parent, "commit", "--allow-empty", "-m", "base")
+            base = git(parent, "rev-parse", "HEAD").stdout.decode().strip()
+            lanes = []
+            for number in range(1, 5):
+                worker = root / f"worker {number}"
+                git(parent, "worktree", "add", "-b", f"lane-{number}", str(worker))
+                owned = f"area-{number}"
+                lanes.append([str(worker), owned])
+                (worker / owned).mkdir()
+                (worker / owned / "tracked").touch()
+                git(worker, "add", "--", owned)
+                git(worker, "commit", "-m", "owned")
+                for i in range(number - 1):
+                    (worker / owned / f"pending {i}").touch()
+            self.assertEqual(check(parent, lanes, [], base), f"base={base} changed=1,2,3,4")
+            self.assertEqual(check(parent, lanes[::-1], [], base), f"base={base} changed=4,3,2,1")
+            # An out-of-scope commit hidden by a staged deletion must still
+            # win over a later, faster failure on a missing directory.
+            worker = Path(lanes[1][0])
+            (worker / "foreign").touch()
+            git(worker, "add", "--", "foreign")
+            git(worker, "commit", "-m", "outside")
+            git(worker, "rm", "--", "foreign")
+            lanes[3][0] = str(root / "missing")
+            with self.assertRaisesRegex(ValueError, "worker 2: 1 out-of-scope"):
+                check(parent, lanes, [], base)
+            with self.assertRaises(FileNotFoundError):
+                check(parent, lanes[::-1], [], base)
+
     def test_snapshot_preserves_literal_paths_and_rejects_unmerged_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()

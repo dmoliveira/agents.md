@@ -475,6 +475,37 @@ class AgentBashTests(unittest.TestCase):
             link.symlink_to(log)
             self.assertEqual(main(["--from-log", str(link)]), 2)
 
+    def test_complete_successful_checks_omit_replay_path_but_keep_failed_receipts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = "Running 1 command: unittest 2 files\nunittest: ran=3\ncheck-changed: PASS"
+            args = ["--log-dir", tmp, "--view", "checks", "--max-bytes", "256", "--"]
+            for ending in ("", "\n"):
+                with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(main([*args, "printf", "%s", receipt + ending]), 0)
+                self.assertEqual(out.getvalue(), receipt)
+                self.assertEqual(err.getvalue(), "")
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+            # A command can fail even when its last line claims success.
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([*args, f"printf '%s\\n' '{receipt}'; exit 3"]), 3)
+            log, = Path(tmp).glob("*.log")
+            self.assertIn(str(log.resolve()), err.getvalue())
+            self.assertEqual(log.read_text(), receipt + "\n")
+
+    def test_changed_successful_checks_keep_original_bytes_for_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for data, budget in ((b"complete\r\n", 80), (b"\x1b[32mgreen\x1b[0m\n", 80),
+                                 (b"bad\xff\n", 80), (b"complete\n", 8), (b"clipped content", 7),
+                                 (b"setup noise\nRan 4 tests in 0.2s\n\nOK\n", 120)):
+                with self.subTest(data=data):
+                    payload = Path(tmp) / "original"
+                    payload.write_bytes(data)
+                    result = run_bash("cat original", cwd=Path(tmp), log_dir=Path(tmp),
+                                      max_bytes=budget, view="checks")
+                    self.assertEqual(result.return_code, 0)
+                    self.assertLessEqual(len(result.output.encode()), budget)
+                    self.assertEqual(result.log_file.read_bytes(), data)
+
     def test_filtered_cli_retains_failure_in_middle_and_original_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cli = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/agent_bash.py"),

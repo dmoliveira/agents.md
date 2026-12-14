@@ -129,7 +129,13 @@ single downloaded job log. It shows `##[error]` annotations with the job and
 step when available. Each annotation includes up to three preceding output
 lines. For an immediately preceding Python traceback it keeps the adjacent
 `>` command, exception and last two frames instead. An arrow separates
-locations in the same file. With multiple errors, job labels and annotations
+locations in the same file.
+
+If a complete failed report immediately precedes the annotation or the
+trailing Make errors, `actions` shows the failed `unittest` cases and their
+primary diagnostics, or the top-level `problems` strings from a JSON
+`{"result":"FAIL"}` report. Test numbers belong to that excerpt only.
+With multiple errors, job labels and annotations
 take priority over excerpts. Increase `--max-bytes` on the saved log if
 `...` hides a detail. Mixed formats or missing annotations give a marked
 preview. The annotation count describes the log, not the workflow status.

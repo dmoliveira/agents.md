@@ -428,6 +428,38 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("'lean-refresh'", delta)
         self.assertNotIn("'old'", delta)
 
+    def test_checks_ignore_clock_changes_but_retain_timestamped_source_locations(self) -> None:
+        from scripts.output_views import format_view
+
+        setup = (
+            b'"stale_cutoff_utc": "2026-12-14T18:22:05.814619+00:00",\n'
+            b"2026-12-14 18:22:05 preparing build\n"
+            b"[2026-12-14T18:22:05Z] ready\n"
+            b"2026-12-14t18:22:05z: setup complete\n"
+        )
+        summary = b"Ran 2 tests in 0.25s\n\nOK\n"
+        clean = format_view(setup + summary, "checks", 400, fields=[])
+        self.assertEqual(clean, "0 distinct diagnostic lines\nRan 2 tests in 0.25s\nOK")
+        changed = setup.replace(b"18:22:05", b"18:43:57")
+        delta = format_view(changed + summary, "checks", 400, fields=[], previous=setup + summary)
+        self.assertTrue(delta.startswith("0 new; 0 absent vs prior log\n"))
+
+        details = (
+            b"2026-12-14T18:43:57Z src/a.py:12:4: missing argument\n"
+            b"2026-12-14T18:43:57Z warning: deprecated option\n"
+            b"2026-12-14T18:43:57Z error: missing target\n"
+            b"2026-12-14 18:43:57 error: unavailable\n"
+            b"2026-12-14T18:43:57+00:00 failed to build\n"
+            b"--> generated source\n"
+            b"2026-12-14T18:43:57.py:9: invalid import\n"
+            b"2026-12-14T18:43:57Z:7: invalid import\n"
+        )
+        delta = format_view(changed + details, "checks", 400, fields=[], previous=setup)
+        self.assertEqual(delta.splitlines()[0], "8 new; 0 absent vs prior log")
+        self.assertCountEqual(delta.splitlines()[1:], details.decode().splitlines())
+        totals = b"2026-12-14 18:43:57 12 passed, 1 skipped"
+        self.assertTrue(format_view(setup + totals, "checks", 400, fields=[]).endswith(totals.decode()))
+
     def test_replay_prioritizes_traceback_cause_and_compiler_error_over_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

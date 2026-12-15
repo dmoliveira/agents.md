@@ -150,6 +150,29 @@ means no review decision was reported. A snapshot does not establish
 merge readiness. `...` marks omitted rows. Use `--from-log PATH --view pr`
 with a larger budget to expand it. `auto` leaves explicit JSON output raw.
 
+After a two-parent merge and local update, reuse the **raw** pre-merge
+JSON (the full log above, including `changedFiles` and `files`) and the
+full merge ID returned by the host:
+
+```sh
+python3 "$shared/scripts/check_merge.py" . before.json "$merge"
+```
+
+This read-only check expects the active base branch and its local upstream
+at the merge ID, parents in base/head order, the tested PR head's tree,
+the exact changed file set and a clean checkout. Renames count as deletion
+and addition; a clipped or differently represented file list fails closed.
+Use the complete snapshot taken while the PR was open. Check CI and review
+separately before merging. For the live remote, use `checkout_summary.py
+--remote origin .`.
+
+Optionally add `--digests tested.json` to verify bytes for one or more
+changed files. If the checkout already had non-ignored untracked files,
+add `--preserve kept.json` with **all** their original digests. Both files
+are JSON maps from literal repository-relative paths to lowercase SHA-256
+hex strings for regular files, captured before activation. The receipt
+reports counts without listing paths. Keep the checkout idle during verification.
+
 For a failed step, `auto` selects `actions` for literal `gh run view ... --log-failed`.
 `actions` reads timestamped GitHub Actions output from that command or a
 single downloaded job log. It shows `##[error]` annotations with the job and

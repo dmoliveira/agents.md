@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import checkout_summary
 from scripts.check_lanes import check, snapshot
 
 
@@ -34,6 +35,75 @@ class CheckoutSummaryTest(unittest.TestCase):
         script = Path(__file__).resolve().parents[1] / "scripts/checkout_summary.py"
         return subprocess.run([sys.executable, "-B", script, *paths], cwd=self.root, capture_output=True, check=False,
                               timeout=15, stdin=subprocess.DEVNULL, env=dict(os.environ, **env), text=True)
+
+    def clone(self):
+        worker = self.root / "fresh checkout"
+        git(self.root, "clone", "--quiet", "--no-local", "--template=", "--", str(self.parent), str(worker))
+        return worker
+
+    def test_remote_checks_the_tracking_tip_not_head_and_never_fetches(self):
+        worker = self.clone()
+        git(worker, "branch", "-m", "topic")
+        git(worker, "commit", "--allow-empty", "-m", "local")
+        current = self.report("--remote", "origin", worker)
+        self.assertIn(" vs origin/main +1 -0 clean tracking=current\n", current.stdout)
+        git(self.parent, "commit", "--allow-empty", "-m", "new remote tip")
+        remote = git(self.parent, "rev-parse", "HEAD").stdout.decode().strip()
+        git(worker, "worktree", "add", "--track", "-b", "second", str(self.root / "second"), "origin/main")
+        before = git(worker, "show-ref").stdout
+        rows = self.report("--remote", "origin", self.root / "second", worker, self.parent)
+        self.assertEqual(rows.returncode, 0, rows.stderr)
+        first, second, last = rows.stdout.splitlines()
+        self.assertTrue(first.endswith(f" vs origin/main +0 -0 clean tracking=stale live={remote}"))
+        self.assertTrue(second.endswith(f" vs origin/main +1 -0 clean tracking=stale live={remote}"))
+        self.assertTrue(last.endswith(" no-upstream clean remote=skipped"))
+        self.assertEqual(git(worker, "show-ref").stdout, before)
+        self.assertNotEqual(git(worker, "cat-file", "-e", remote, check=False).returncode, 0)
+
+    def test_remote_resolves_custom_fetch_mapping_and_rejects_ref_tail_matches(self):
+        worker = self.clone()
+        git(worker, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/mirror/*")
+        git(worker, "update-ref", "refs/remotes/mirror/main", "HEAD")
+        git(worker, "branch", "mirror/main", "HEAD")  # Git disambiguates the display name.
+        head = git(worker, "rev-parse", "HEAD").stdout.decode().strip()
+        self.assertIn(" +0 -0 clean target=origin/main tracking=current", self.report("--remote", "origin", worker).stdout)
+        git(worker, "update-ref", "-d", "refs/remotes/mirror/main")
+        self.assertIn(f" ? clean target=origin/main tracking=unknown live={head}",
+                      self.report("--remote", "origin", worker).stdout)
+        git(self.parent, "branch", "-m", "nested/refs/heads/main")
+        self.assertIn(" ? clean target=origin/main remote=unlisted", self.report("--remote", "origin", worker).stdout)
+
+    def test_only_the_requested_remote_is_contacted_and_errors_do_not_publish_partial_rows(self):
+        worker = self.clone()
+        git(worker, "remote", "set-url", "origin", str(self.root / "private-missing-server"))
+        offline = self.report(worker)
+        self.assertTrue(offline.stdout.endswith(" vs origin/main +0 -0 clean\n"))
+        self.assertEqual(self.report("--remote", "other", worker).stdout,
+                         offline.stdout.rstrip() + " remote=skipped\n")
+        for flag, value, error in (("--remote", "origin", "checkout 2: could not read remote"),
+                                   ("--remote", "../server", "remote name"), ("--rem", "origin", "unrecognized")):
+            result = self.report(flag, value, self.parent, worker)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(error, result.stderr)
+            self.assertNotIn("private-missing-server", result.stderr)
+
+    def test_remote_requires_one_exact_object_id_and_a_consistent_branch(self):
+        ref = b"refs/heads/main"
+        sha = b"a" * 64
+        row = sha + b"\t" + ref + b"\n"
+        with patch.object(checkout_summary, "git", return_value=row):
+            self.assertEqual(checkout_summary.advertised(self.parent, "origin", ref), sha)
+        for bad in (row + row, row[1:], row.replace(b"a" * 64, b"0" * 40), b"diagnostic"):
+            with patch.object(checkout_summary, "git", return_value=bad), self.assertRaises(ValueError):
+                checkout_summary.advertised(self.parent, "origin", ref)
+        fields = b"*\t" + sha + b"\torigin/main\torigin\trefs/heads/main\trefs/remotes/origin/main\n"
+        headers = {b"head": b"main", b"oid": sha, b"upstream": b"origin/main", b"ab": b"+0 -0"}
+        for changed in (fields.replace(b"*", b" "), fields.replace(sha, b"b" * 64), fields.replace(b"main", b"new")):
+            with (patch.object(checkout_summary, "git", return_value=changed) as probe,
+                  self.assertRaisesRegex(ValueError, "changed")):
+                checkout_summary.remote_status(self.parent, headers, "origin")
+            probe.assert_called_once()
 
     def test_handoff_keeps_checkout_order_and_counts_each_change_layer_without_filenames(self):
         worker = self.root / "other checkout"

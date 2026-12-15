@@ -602,10 +602,13 @@ def _diff_entry(block: list[str]) -> tuple[str, int]:
     return f"{name} {' '.join(notes)}", len(ranges)
 
 
-def format_diff(data: bytes, budget: int, *, file: int | None = None, start: int | None = None) -> str:
+def format_diff(data: bytes, budget: int, *, file: int | None = None, hunk: int | None = None,
+                start: int | None = None) -> str:
     """Keep small samples; replace clipped multi-hunk Git patches with a replayable index."""
     if len(data) > MAX_SCAN:
         raise ValueError("diff selection exceeds 4 MiB scan limit")
+    if hunk is not None and file is None:
+        raise ValueError("diff hunk needs a file number")
     lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
     selecting = file is not None or start is not None
     samples = b""
@@ -635,6 +638,18 @@ def format_diff(data: bytes, budget: int, *, file: int | None = None, start: int
             raise ValueError(f"diff file unavailable ({count} files)")
         rows = lines[offsets[file - 1]:offsets[file]]
         title = f"Diff #{file}/{count}, row {first}"
+        if hunk is not None:
+            if not 1 <= hunk <= len(rows) or not HUNK.match(rows[hunk - 1]):
+                raise ValueError("expected a hunk header at the selected patch row")
+            # Keep file-relative coordinates for both jumps and continuations.
+            end = next((i for i in range(hunk, len(rows)) if rows[i].startswith("@@ ")), len(rows))
+            first = hunk if start is None else start
+            if not hunk <= first <= end:
+                raise ValueError(f"diff start outside hunk (patch rows {hunk}-{end})")
+            del rows[end:]
+            title = f"#{file}/{count} hunk@{hunk}"
+            if first != hunk:
+                title += f", row {first}"
     else:
         if not selecting and count == 1 and hunks <= 1:
             return _clip(samples, budget)

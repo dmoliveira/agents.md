@@ -57,7 +57,7 @@ python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-by
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
 python3 scripts/agent_bash.py --view diff --max-bytes 1200 -- git --no-pager diff --no-color --no-ext-diff --no-textconv -- src
 python3 scripts/agent_bash.py --from-log /path/to/patch.log --diff-start 1
-python3 scripts/agent_bash.py --from-log /path/to/patch.log --diff-file 3 --diff-start 13
+python3 scripts/agent_bash.py --from-log /path/to/patch.log --diff-file 3 --diff-hunk 13
 python3 scripts/agent_bash.py --view json --fields id,status -- cat results.json
 ```
 
@@ -178,9 +178,12 @@ even for small patches. For example:
 
 File 3 has five additions and two deletions. Each `row:-old +new` gives
 the row of a hunk header in that file's patch and its Git ranges. Use
-`--diff-file 3` to see the patch, or add `--diff-start 13` to start at the
-second hunk. Row 1 is the `diff --git` header. Follow `[more: --diff-start N]`
-with the same file selector, or without one to page the index. `...` at
+`--diff-file 3` to see the file patch, or add `--diff-hunk 13` for just
+the second hunk. The number before `:` is the patch row, not the hunk
+ordinal or source line. Row 1 is the `diff --git` header.
+Follow `[more: --diff-start N]` with the same file and hunk selectors.
+The cursor is always a file-relative row; without `--diff-hunk` it can
+continue into later hunks. Without `--diff-file` it pages the index. `...` at
 the end of an oversized row means retry with a larger budget. Replay
 reads the log only, never the reported paths. Use a standard, unmixed
 Git patch; combined diffs and `--binary` payloads do not support selection.

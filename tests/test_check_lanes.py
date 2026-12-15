@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -21,6 +22,8 @@ def git(where, *argv, check=True):
 
 class CheckoutSummaryTest(unittest.TestCase):
     def setUp(self):
+        # User includes and URL rewrites must not change which fixtures can share a query.
+        self.enterContext(patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
@@ -40,6 +43,77 @@ class CheckoutSummaryTest(unittest.TestCase):
         worker = self.root / "fresh checkout"
         git(self.root, "clone", "--quiet", "--no-local", "--template=", "--", str(self.parent), str(worker))
         return worker
+
+    def queries(self, *roots):
+        trace = self.root / "git-trace"
+        trace.unlink(missing_ok=True)
+        result = self.report("--remote", "origin", *roots, GIT_TRACE2_EVENT=str(trace))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [event["argv"] for event in map(json.loads, trace.read_bytes().splitlines())
+                 if event["event"] == "start" and "ls-remote" in event["argv"]]
+        return result.stdout.splitlines(), [argv[argv.index("origin") + 1:] for argv in calls]
+
+    def test_linked_checkouts_share_one_listing_with_unique_exact_refs_in_input_order(self):
+        git(self.parent, "branch", "stable", "HEAD")
+        git(self.parent, "branch", "nested/refs/heads/stable", "HEAD")
+        worker = self.clone()
+        second, third = (self.root / name for name in ("release", "again"))
+        git(worker, "worktree", "add", "--track", "-b", "release", str(second), "origin/stable")
+        git(worker, "worktree", "add", "--track", "-b", "again", str(third), "origin/main")
+        git(third, "commit", "--allow-empty", "-m", "ahead")
+        git(self.parent, "branch", "-d", "stable")
+        git(self.parent, "commit", "--allow-empty", "-m", "new main")
+        tip = git(self.parent, "rev-parse", "HEAD").stdout.decode().strip()
+        rows, queries = self.queries(second, worker, self.parent, third)
+        self.assertEqual(queries, [["refs/heads/stable", "refs/heads/main"]])
+        self.assertTrue(rows[0].endswith("remote=unlisted"))
+        self.assertTrue(rows[1].endswith(f"+0 -0 clean tracking=stale live={tip}"))
+        self.assertTrue(rows[2].endswith("remote=skipped"))
+        self.assertTrue(rows[3].endswith(f"+1 -0 clean tracking=stale live={tip}"))
+
+    def test_distinct_clones_and_worktree_overrides_keep_their_own_listing(self):
+        worker = self.clone()
+        second, separate = (self.root / name for name in ("second", "separate"))
+        git(worker, "worktree", "add", "--track", "-b", "second", str(second), "origin/main")
+        git(self.root, "clone", "-q", "--no-local", "--template=", "--", str(self.parent), str(separate))
+        rows, queries = self.queries(worker, separate, second)
+        self.assertEqual(queries, [["refs/heads/main"]] * 2)
+        self.assertTrue(all(row.endswith("tracking=current") for row in rows))
+        git(worker, "config", "extensions.worktreeConfig", "true")
+        git(separate, "commit", "--allow-empty", "-m", "elsewhere")
+        git(second, "config", "--worktree", "url." + str(separate) + ".insteadOf", str(self.parent))
+        rows, queries = self.queries(worker, second)
+        self.assertEqual(queries, [["refs/heads/main"]] * 2)
+        self.assertTrue(rows[0].endswith("tracking=current"))
+        tip = git(separate, "rev-parse", "HEAD").stdout.decode().strip()
+        self.assertTrue(rows[1].endswith(f"tracking=stale live={tip}"))
+
+    def test_relative_remote_names_can_refer_to_different_repos_per_worktree(self):
+        worker = self.clone()
+        second = self.root / "other"
+        git(worker, "worktree", "add", "--track", "-b", "also", str(second), "origin/main")
+        for root in (worker, second):
+            git(root, "clone", "-q", "--no-local", "--template=", "--", str(self.parent), "git@local")
+        git(second / "git@local", "commit", "--allow-empty", "-m", "different")
+        git(worker, "remote", "set-url", "origin", "git@local")
+        rows, queries = self.queries(second, worker)
+        self.assertEqual(queries, [["refs/heads/main"]] * 2)
+        self.assertIn("tracking=stale", rows[0])
+        self.assertIn("tracking=current", rows[1])
+
+    def test_conditional_include_cannot_hide_a_failed_query_behind_a_sibling(self):
+        worker = self.clone()
+        second = self.root / "second"
+        git(worker, "worktree", "add", "--track", "-b", "next", str(second), "origin/main")
+        rules = self.root / "next.config"
+        missing = self.root / "private-missing-server"
+        git(worker, "config", "--file", str(rules), f"url.{missing}.insteadOf", str(self.parent))
+        git(worker, "config", "includeIf.onbranch:next.path", str(rules))
+        failed = self.report("--remote", "origin", worker, second)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
+        self.assertIn("checkout 2: could not read remote", failed.stderr)
+        self.assertNotIn("private-missing-server", failed.stderr)
 
     def test_remote_checks_the_tracking_tip_not_head_and_never_fetches(self):
         worker = self.clone()
@@ -93,16 +167,16 @@ class CheckoutSummaryTest(unittest.TestCase):
         sha = b"a" * 64
         row = sha + b"\t" + ref + b"\n"
         with patch.object(checkout_summary, "git", return_value=row):
-            self.assertEqual(checkout_summary.advertised(self.parent, "origin", ref), sha)
+            self.assertEqual(checkout_summary.advertised(self.parent, "origin", [ref]), {ref: sha})
         for bad in (row + row, row[1:], row.replace(b"a" * 64, b"0" * 40), b"diagnostic"):
             with patch.object(checkout_summary, "git", return_value=bad), self.assertRaises(ValueError):
-                checkout_summary.advertised(self.parent, "origin", ref)
+                checkout_summary.advertised(self.parent, "origin", [ref])
         fields = b"*\t" + sha + b"\torigin/main\torigin\trefs/heads/main\trefs/remotes/origin/main\n"
         headers = {b"head": b"main", b"oid": sha, b"upstream": b"origin/main", b"ab": b"+0 -0"}
         for changed in (fields.replace(b"*", b" "), fields.replace(sha, b"b" * 64), fields.replace(b"main", b"new")):
             with (patch.object(checkout_summary, "git", return_value=changed) as probe,
                   self.assertRaisesRegex(ValueError, "changed")):
-                checkout_summary.remote_status(self.parent, headers, "origin")
+                checkout_summary.tracking_ref(self.parent, headers, "origin")
             probe.assert_called_once()
 
     def test_handoff_keeps_checkout_order_and_counts_each_change_layer_without_filenames(self):

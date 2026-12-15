@@ -271,6 +271,10 @@ python3 "$shared/scripts/checkout_summary.py" --remote origin . ../client ../doc
 ```
 
 This queries `git ls-remote` only for branches tracking the named remote.
+Linked worktrees can share one listing when Git reports the same common
+config and a single absolute remote URL. Separate clones, relative URLs,
+worktree overrides, includes and URL rewrites keep independent queries.
+The listing is used only for this invocation.
 `tracking=current` means the local **tracking ref** matches the advertised
 tip, even if HEAD is ahead or behind. `tracking=stale live=OID` means
 the IDs differ. A local `+0 -0` can therefore be stale. `tracking=unknown

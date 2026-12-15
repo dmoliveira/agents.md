@@ -55,7 +55,9 @@ python3 scripts/agent_bash.py --from-log /path/to/check.log --view unittest --ma
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure-start 8 --max-bytes 1200
 python3 scripts/agent_bash.py --from-log /path/to/check.log --failure 2 --max-bytes 1200
 python3 scripts/agent_bash.py --view checks --since-log /path/to/previous.log -- make test
-python3 scripts/agent_bash.py --view diff -- git --no-pager diff -- src
+python3 scripts/agent_bash.py --view diff --max-bytes 1200 -- git --no-pager diff --no-color --no-ext-diff --no-textconv -- src
+python3 scripts/agent_bash.py --from-log /path/to/patch.log --diff-start 1
+python3 scripts/agent_bash.py --from-log /path/to/patch.log --diff-file 3 --diff-start 13
 python3 scripts/agent_bash.py --view json --fields id,status -- cat results.json
 ```
 
@@ -165,7 +167,26 @@ take priority over excerpts. Increase `--max-bytes` on the saved log if
 `...` hides a detail. Mixed formats or missing annotations give a marked
 preview. The annotation count describes the log, not the workflow status.
 
-`diff` keeps headers and four change lines per hunk. `checks` prioritizes Python
+`diff` samples headers and up to four change lines per hunk. If a Git
+patch with multiple files or hunks would overflow, the preview indexes
+the files instead. `--from-log PATH --diff-start 1` requests the index
+even for small patches. For example:
+
+```text
+#3 src/work.py +5 -2 | 5:-10,4 +10,6; 13:-44 +46,2
+```
+
+File 3 has five additions and two deletions. Each `row:-old +new` gives
+the row of a hunk header in that file's patch and its Git ranges. Use
+`--diff-file 3` to see the patch, or add `--diff-start 13` to start at the
+second hunk. Row 1 is the `diff --git` header. Follow `[more: --diff-start N]`
+with the same file selector, or without one to page the index. `...` at
+the end of an oversized row means retry with a larger budget. Replay
+reads the log only, never the reported paths. Use a standard, unmixed
+Git patch; combined diffs and `--binary` payloads do not support selection.
+Indexing and file selection require at least 128 bytes.
+
+`checks` prioritizes Python
 exceptions and their innermost frames, unittest set differences, and the
 bullet list following a `: FAIL` check before warning floods.
 `--since-log` compares diagnostic lines against a prior run of the same

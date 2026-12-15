@@ -597,6 +597,91 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("101 matches in 2 files", result)
         self.assertIn("3:other", result)
 
+    def test_crowded_diff_indexes_ranges_and_jumps_to_a_hunk_in_the_saved_file(self) -> None:
+        from scripts.output_views import format_view
+
+        raw = (
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n"
+            "@@ -1 +1 @@\n-old\n+" + "x" * 240 + "\n"
+            "diff --git a/dir b/name b/dir b/name\n--- a/dir b/name\n+++ b/dir b/name\n"
+            "@@ -1,2 +1,3 @@ setup\n unchanged\n---old\n+++new\n+extra\n"
+            "@@ -25 +26,0 @@ cleanup\n-dropped\n\\ No newline at end of file\n"
+        ).encode()
+        full = format_view(raw, "diff", 1200, fields=[])
+        self.assertIn("+extra\n@@ -25 +26,0 @@ cleanup\n-dropped", full)
+        self.assertNotIn("--diff-file", full)
+        index = format_view(raw, "diff", 190, fields=[])
+        self.assertIn("Files: 2, hunks: 3", index)
+        self.assertIn("#1 a +1 -1 | 4:-1 +1", index)
+        self.assertIn("#2 dir b/name +2 -2 | 4:-1,2 +1,3; 9:-25 +26,0", index)
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            log = Path(tmp) / "patch.log"
+            log.write_bytes(raw)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["--from-log", str(log), "--diff-file", "2", "--diff-start", "9"]), 0)
+            self.assertEqual(out.getvalue().splitlines()[1:], [
+                "@@ -25 +26,0 @@ cleanup", "-dropped", r"\ No newline at end of file",
+            ])
+            spawn.assert_not_called()
+            self.assertEqual(log.read_bytes(), raw)
+
+    def test_diff_replay_pages_files_and_patch_rows_including_metadata(self) -> None:
+        import re
+
+        from scripts.output_views import format_diff
+
+        sections = [
+            "diff --git a/old b/new name\nsimilarity index 100%\nrename from old\nrename to new name",
+            "diff --git a/mode b/mode\nold mode 100644\nnew mode 100755",
+            "diff --git a/data b/data\nBinary files a/data and b/data differ",
+            "diff --git a/empty b/empty\nnew file mode 100644",
+            'diff --git "a/a\\nb" "b/a\\nb"\ndeleted file mode 100644',
+            "diff --git a/a b/a\n@@ -0,0 +1,40 @@\n" + "\n".join(f"+café {i}" for i in range(40)),
+        ]
+        data = ("\n".join(sections) + "\n").encode()
+
+        def pages(file=None):
+            start = 1
+            while True:
+                page = format_diff(data, 128, file=file, start=start)
+                self.assertLessEqual(len(page.encode()), 128)
+                rows = page.splitlines()[1:]
+                more = re.fullmatch(r"\[more: --diff-start (\d+)\]", rows[-1])
+                if not more:
+                    yield from rows
+                    return
+                yield from rows[:-1]
+                self.assertGreater(int(more[1]), start)
+                start = int(more[1])
+
+        self.assertEqual(list(pages()), [
+            "#1 a/old b/new name rename", "#2 mode old mode 100644 new mode 100755",
+            "#3 data binary", "#4 empty new file mode 100644",
+            '#5 "a/a\\nb" "b/a\\nb" deleted file mode 100644', "#6 a +40 -0 | 2:-0,0 +1,40",
+        ])
+        for number, section in enumerate(sections, 1):
+            self.assertEqual(list(pages(number)), section.splitlines())
+
+    def test_diff_selection_rejects_mixed_and_truncated_logs_and_incompatible_selectors(self) -> None:
+        from scripts.output_views import MAX_SCAN, format_diff
+
+        raw = b"diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new\n"
+        for bad in (b"PRIVATE\n" + raw, raw + b"PRIVATE", raw[:-5], raw + b"+extra\n",
+                    raw + b"diff --git a/x b/y\nrename from x\n", raw + b"@@ -2,3 +2 @@\n",
+                    b"x" * (MAX_SCAN + 1)):
+            with self.assertRaises(ValueError) as caught:
+                format_diff(bad, 128, file=1)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+        for file, start in ((0, 1), (1, 0), (2, 1), (1, 5), (None, 2)):
+            with self.assertRaises(ValueError):
+                format_diff(raw, 128, file=file, start=start)
+        with contextlib.redirect_stderr(io.StringIO()), patch("scripts.agent_bash._open_log") as opened:
+            for extra in (["--match-file", "1"], ["--failure-start", "1"], ["--max-bytes", "127"],
+                          ["--view", "checks"], ["--", "git", "diff"]):
+                with self.assertRaises(SystemExit):
+                    main(["--from-log", "unused", "--diff-start", "1", *extra])
+            opened.assert_not_called()
+
     def test_search_replay_pages_files_and_individual_hits_without_running_commands(self) -> None:
         import re
 

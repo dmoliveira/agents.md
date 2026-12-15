@@ -597,6 +597,58 @@ class AgentBashTests(unittest.TestCase):
         self.assertIn("101 matches in 2 files", result)
         self.assertIn("3:other", result)
 
+    def test_partial_diff_samples_keep_both_signs_and_point_to_the_exact_saved_hunk(self) -> None:
+        from scripts.output_views import format_diff
+
+        first = ["diff --git a/a b/a", "@@ -1 +1 @@", "-old", "+new"]
+        second = ["diff --git a/b b/b", "--- a/b", "+++ b/b", "@@ -1 +1 @@", "-before", "+after"]
+        delete = ["@@ -8,6 +8,3 @@ café", "-one", "-two", "-three", "-four", "-five",
+                  r"\ No newline at end of file", " unchanged", "+++new", "+later"]
+        insert = ["@@ -22,3 +19,6 @@", "+one", "+two", "+three", "+four", "+five", " same", "---old", "-later"]
+        raw = ("\n".join(first + second + delete + insert) + "\n").encode()
+        sample = format_diff(raw, 1200)
+        self.assertEqual(sample.splitlines(), [
+            "#1 a", *first[1:], "#2 b", *second[3:],
+            delete[0] + " [#2@7; 3 more]", "-one", "-two", "-three", "+++new",
+            insert[0] + " [#2@17; 3 more]", "+one", "+two", "+three", "---old",
+        ])
+        for row, expected in ((7, delete), (17, insert)):
+            full = format_diff(raw, 1200, file=2, hunk=row)
+            self.assertEqual(full.splitlines()[1:], expected)
+
+    def test_diff_markers_count_only_omitted_changes_and_require_a_replayable_patch(self) -> None:
+        from scripts.output_views import format_diff
+
+        rows = ["diff --git a/a b/a", "@@ -1,3 +1,4 @@", "-a", "+b", " same", "-c", "+d", "+e",
+                "@@ -9,0 +11,6 @@", "+1", "+2", "+3", "+4", "+5", "+6"]
+        raw = "\n".join(rows).encode()
+        self.assertEqual(format_diff(raw, 1200).splitlines(), [
+            "#1 a", rows[1] + " [#1@2; 1 more]", "-a", "+b", "-c", "+d",
+            rows[8] + " [#1@9; 2 more]", "+1", "+2", "+3", "+4",
+        ])
+        for bad in (raw[:-3], b"not a patch\n" + raw, raw + b"\ndiff --git a/x b/x\nrename from x"):
+            self.assertNotIn("[#", format_diff(bad, 1200))
+        self.assertNotIn("[#", format_diff(raw, 127))
+
+    def test_diff_prefers_sample_content_to_header_context_then_indexes_a_single_partial_hunk(self) -> None:
+        from scripts.output_views import format_diff
+
+        header = "@@ -1,5 +1 @@"
+        changes = ["-α", "-β", "-γ", "-δ", "-ε", "+replacement"]
+        prefix = "diff --git a/a b/a\n"
+        base = prefix + header + " " + "context " * 11
+        raw = "\n".join([base, *changes]).encode()
+        budget = len("\n".join([base, *changes[:4]]).encode())
+        self.assertGreaterEqual(budget, 128)
+        result = format_diff(raw, budget)
+        self.assertEqual(result, "#1 a\n" + header + " ... [#1@2; 2 more]\n-α\n-β\n-γ\n+replacement")
+        names_only = format_diff(raw, budget + 12)
+        self.assertTrue(names_only.startswith("#1 a\n" + header + " context "))
+        self.assertIn("[#1@2; 2 more]\n-α\n-β\n-γ\n+replacement", names_only)
+        index = format_diff(raw + b"x" * 200, budget)
+        self.assertIn("#1 a +1 -5 | 2:-1,5 +1", index)
+        self.assertLessEqual(len(index.encode()), budget)
+
     def test_crowded_diff_indexes_ranges_and_jumps_to_a_hunk_in_the_saved_file(self) -> None:
         from scripts.output_views import format_view
 

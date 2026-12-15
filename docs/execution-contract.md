@@ -167,16 +167,35 @@ take priority over excerpts. Increase `--max-bytes` on the saved log if
 `...` hides a detail. Mixed formats or missing annotations give a marked
 preview. The annotation count describes the log, not the workflow status.
 
-`diff` samples headers and up to four change lines per hunk. If a Git
-patch with multiple files or hunks would overflow, the preview indexes
-the files instead. `--from-log PATH --diff-start 1` requests the index
-even for small patches. For example:
+`diff` samples headers and up to four changed lines per hunk. For a
+standard Git patch with a budget of at least 128 bytes, partial samples
+use numbered file headings and mark the omitted changes:
 
 ```text
-#3 src/work.py +5 -2 | 5:-10,4 +10,6; 13:-44 +46,2
+#3 src/work.py
+@@ -44,5 +46 @@ [#3@13; 2 more]
+-old limit
+-old delay
+-old priority
++new policy
 ```
 
-File 3 has five additions and two deletions. Each `row:-old +new` gives
+`[#3@13; 2 more]` means two changed lines are hidden. Replay the full
+hunk directly with `--from-log PATH --diff-file 3 --diff-hunk 13`.
+The first three changes stay in order. If the first four all have one
+sign, the fourth slot shows the first change of the other sign when
+present. Sampled lines need not be adjacent. `...` before the marker
+means the optional heading text was shortened.
+
+If multiple files, multiple hunks or a partial sample would overflow,
+the preview indexes the files instead. `--from-log PATH --diff-start 1`
+requests the index even for small patches. For example:
+
+```text
+#3 src/work.py +4 -6 | 5:-10,4 +10,6; 13:-44,5 +46
+```
+
+File 3 has four additions and six deletions. Each `row:-old +new` gives
 the row of a hunk header in that file's patch and its Git ranges. Use
 `--diff-file 3` to see the file patch, or add `--diff-hunk 13` for just
 the second hunk. The number before `:` is the patch row, not the hunk

@@ -37,17 +37,24 @@ def read_object(path: Path) -> dict:
     return value
 
 
+def file_digest(root: Path, name: str, entry: str) -> str:
+    """Hash a regular file named by Git, without following linked paths."""
+    path = root / name
+    if not path.is_relative_to(root) or path.resolve() != path or not path.is_file():
+        raise Mismatch(f"invalid file or digest at {entry}")
+    with path.open("rb") as file:
+        digest = hashlib.sha256()
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def verify_bytes(root: Path, digests: dict, label: str) -> None:
     for index, (name, expected) in enumerate(digests.items(), 1):
-        path = root / name
-        if (not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected)
-                or not path.is_relative_to(root) or path.resolve() != path or not path.is_file()):
-            raise Mismatch(f"invalid file or digest at {label} entry {index}")
-        with path.open("rb") as file:
-            digest = hashlib.sha256()
-            for block in iter(lambda: file.read(1024 * 1024), b""):
-                digest.update(block)
-        if digest.hexdigest() != expected:
+        entry = f"{label} entry {index}"
+        if not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected):
+            raise Mismatch(f"invalid file or digest at {entry}")
+        if file_digest(root, name, entry) != expected:
             raise Mismatch(f"file digest differs at {label} entry {index}")
 
 

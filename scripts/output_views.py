@@ -524,28 +524,74 @@ def format_matches(data: bytes, budget: int, *, file: int | None = None, start: 
     return _numbered_page(title, samples, 1 if start is None else start, budget)
 
 
-def _diff(lines: list[str]) -> list[str]:
+DIFF_SAMPLE = 4
+
+
+def _diff(lines: list[str]) -> tuple[list[str], list[tuple[int, int]]]:
+    """Collect the usual preview and locate hunks that hide more changes."""
     rows = []
-    left = 0
-    for line in lines:
+    partial = []
+    header = None
+    for index, line in enumerate(lines):
         if line.startswith(("diff --git ", "Binary files ", "rename ", "new file ",
                             "deleted file ", "old mode ", "new mode ")):
             rows.append(line)
-            left = 0
+            header = None
         elif line.startswith("@@ "):
+            header = len(rows), index
             rows.append(line)
-            left = 4
-        elif left and line.startswith(("+", "-")):
-            rows.append(line)
-            left -= 1
-    return rows or lines
+        elif header is not None and line.startswith(("+", "-")):
+            if len(rows) - header[0] <= DIFF_SAMPLE:
+                rows.append(line)
+            else:
+                partial.append(header)
+                header = None
+    return rows or lines, partial
+
+
+def _marked_diff(lines: list[str], rows: list[str], partial: list[tuple[int, int]],
+                 offsets: list[int], names: list[str], budget: int) -> bytes:
+    """Annotate only verified Git hunks. Reserve a slot for each sign present."""
+    # Match the replay index's file numbers and avoid repeating identical paths.
+    headings = iter(names)
+    for i, line in enumerate(rows):
+        if line.startswith("diff --git "):
+            rows[i] = next(headings)
+    file = 1
+    for header, start in partial:
+        while start >= offsets[file]:
+            file += 1
+        last = header + DIFF_SAMPLE
+        missing = {"+", "-"} - {line[0] for line in rows[header + 1:last + 1]}
+        count = 0
+        for index in range(start + 1, offsets[file]):
+            line = lines[index]
+            if line[0] == "@":
+                break
+            if line[0] in "+-":
+                count += 1
+                if line[0] in missing:
+                    rows[last] = line
+                    missing.clear()
+        row = start - offsets[file - 1] + 1
+        rows[header] += f" [#{file}@{row}; {count - DIFF_SAMPLE} more]"
+    data = "\n".join(rows).encode()
+    if len(data) <= budget:
+        return data
+    # Preserve both signs and the replay target ahead of optional function context.
+    for header, start in partial:
+        original = lines[start]
+        match = HUNK.match(original)
+        if match and len(original) > match.end() + 4:
+            rows[header] = match[0] + " ..." + rows[header][len(original):]
+    return "\n".join(rows).encode()
 
 
 HUNK = re.compile(r"^@@ (-[0-9]+(?:,([0-9]{1,10}))? \+[0-9]+(?:,([0-9]{1,10}))?) @@")
 DIFF_PAIRS = {"---": "+++ ", "old": "new mode ", "rename": "rename to ", "copy": "copy to "}
 
 
-def _diff_entry(block: list[str]) -> tuple[str, int]:
+def _diff_entry(block: list[str]) -> tuple[str, str, int]:
     """Index one Git file section. Check both hunk lengths before reporting totals."""
     name = block[0].removeprefix("diff --git ")
     notes = []
@@ -599,12 +645,12 @@ def _diff_entry(block: list[str]) -> tuple[str, int]:
         name = name[2:mid]
     if ranges:
         notes.append(f"+{added} -{removed} | " + "; ".join(ranges))
-    return f"{name} {' '.join(notes)}", len(ranges)
+    return name, " ".join(notes), len(ranges)
 
 
 def format_diff(data: bytes, budget: int, *, file: int | None = None, hunk: int | None = None,
                 start: int | None = None) -> str:
-    """Keep small samples; replace clipped multi-hunk Git patches with a replayable index."""
+    """Keep fitting samples; index crowded patches and incomplete hunks for replay."""
     if len(data) > MAX_SCAN:
         raise ValueError("diff selection exceeds 4 MiB scan limit")
     if hunk is not None and file is None:
@@ -613,26 +659,33 @@ def format_diff(data: bytes, budget: int, *, file: int | None = None, hunk: int 
     selecting = file is not None or start is not None
     samples = b""
     if not selecting:
-        samples = "\n".join(_diff(lines)).encode()
-        if budget < 128 or len(samples) <= budget:
+        preview, partial = _diff(lines)
+        samples = "\n".join(preview).encode()
+        if budget < 128 or (not partial and len(samples) <= budget):
             return _clip(samples, budget)
     first = 1 if start is None else start
     offsets = [i for i, line in enumerate(lines) if line.startswith("diff --git ")]
     offsets.append(len(lines))
     count = len(offsets) - 1
+    names = []
     rows = []
     hunks = 0
     try:
         if not count or offsets[0]:
             raise ValueError("expected Git file sections throughout the log")
         for number in range(1, count + 1):
-            entry, n = _diff_entry(lines[offsets[number - 1]:offsets[number]])
-            rows.append(f"#{number} {entry}")
+            name, notes, n = _diff_entry(lines[offsets[number - 1]:offsets[number]])
+            names.append(f"#{number} {name}")
+            rows.append(f"{names[-1]} {notes}")
             hunks += n
     except ValueError:
         if selecting:
             raise
         return _clip(samples, budget)
+    if not selecting and len(samples) <= budget:
+        samples = _marked_diff(lines, preview, partial, offsets, names, budget)
+        if len(samples) <= budget:
+            return samples.decode()
     if file is not None:
         if not 1 <= file <= count:
             raise ValueError(f"diff file unavailable ({count} files)")
@@ -651,7 +704,7 @@ def format_diff(data: bytes, budget: int, *, file: int | None = None, hunk: int 
             if first != hunk:
                 title += f", row {first}"
     else:
-        if not selecting and count == 1 and hunks <= 1:
+        if not selecting and count == 1 and hunks <= 1 and not partial:
             return _clip(samples, budget)
         title = f"Files: {count}, hunks: {hunks} (row:-old +new); --diff-file N"
     return _numbered_page(title, rows, first, budget, kind="diff")

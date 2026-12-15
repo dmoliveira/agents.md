@@ -224,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--match-file", type=int, metavar="N", help="replay numbered search file N from --from-log")
     parser.add_argument("--match-start", type=int, metavar="N", help="first file, or first hit inside --match-file")
     parser.add_argument("--diff-file", type=int, metavar="N", help="replay Git file section N from --from-log")
+    parser.add_argument("--diff-hunk", type=int, metavar="ROW", help="limit --diff-file to the hunk starting at this patch row")
     parser.add_argument("--diff-start", type=int, metavar="N", help="first file, or patch row inside --diff-file")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
     parser.add_argument(
@@ -253,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     if matches and (not args.from_log or args.view not in {"raw", "matches"} or args.failure is not None
                     or args.since_log or args.fields is not None or args.max_bytes < 128):
         parser.error("match selectors require --from-log, at least 128 bytes and no other projections")
+    if args.diff_hunk is not None and (args.diff_file is None or args.diff_hunk < 1):
+        parser.error("--diff-hunk needs --diff-file and a positive patch row")
     diff = args.diff_file is not None or args.diff_start is not None
     if diff and (not args.from_log or args.view not in {"raw", "diff"} or matches or args.failure is not None
                  or args.failure_start is not None or args.since_log or args.fields is not None or args.max_bytes < 128):
@@ -288,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                                                   file=args.match_file, start=args.match_start)
                 elif diff:
                     output = views.format_diff(os.pread(fd, views.MAX_SCAN + 1, 0), args.max_bytes,
-                                               file=args.diff_file, start=args.diff_start)
+                                               file=args.diff_file, hunk=args.diff_hunk, start=args.diff_start)
                 else:
                     output, _ = _preview(fd, args.max_bytes, view, fields, previous)
             sys.stdout.write(output)

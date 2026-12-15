@@ -625,6 +625,62 @@ class AgentBashTests(unittest.TestCase):
             spawn.assert_not_called()
             self.assertEqual(log.read_bytes(), raw)
 
+    def test_diff_hunk_replay_stops_at_the_next_header_and_keeps_patch_row_cursors(self) -> None:
+        import re
+
+        selected = ["@@ -10 +12,22 @@ café", "-old", r"\ No newline at end of file",
+                    "+@@ -3 +3 @@ literal", *(f"+révision {i}" for i in range(21))]
+        rows = ["diff --git a/a b/a", "@@ -1 +1 @@", "-previous", "+edit", *selected,
+                "@@ -50 +73 @@ later", "-unrelated", "+secret", r"\ No newline at end of file",
+                "diff --git a/b b/b", "@@ -1 +1 @@", "-second", "+file"]
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.agent_bash._spawn") as spawn:
+            log = Path(tmp) / "patch.log"
+            raw = ("\n".join(rows) + "\n").encode()
+            log.write_bytes(raw)
+            args = ["--from-log", str(log), "--diff-file", "1", "--diff-hunk", "5", "--max-bytes", "128"]
+            recovered = []
+            while True:
+                more = ["--diff-start", str(5 + len(recovered))] if recovered else []
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main([*args, *more]), 0)
+                self.assertLessEqual(len(out.getvalue().encode()), 128)
+                title, *body = out.getvalue().splitlines()
+                self.assertIn("#1/2 hunk@5", title)
+                cursor = re.fullmatch(r"\[more: --diff-start (\d+)\]", body[-1])
+                if not cursor:
+                    recovered.extend(body)
+                    break
+                self.assertGreater(len(body), 1)
+                recovered.extend(body[:-1])
+                self.assertEqual(int(cursor[1]), 5 + len(recovered))
+                self.assertLess(len(recovered), len(selected))
+            self.assertEqual(recovered, selected)
+            self.assertEqual(log.read_bytes(), raw)
+            spawn.assert_not_called()
+
+    def test_diff_hunk_requires_an_exact_header_and_rejects_cross_hunk_cursors(self) -> None:
+        from scripts.output_views import format_diff
+
+        raw = (b"diff --git a/a b/a\n@@ -15 +15 @@\n-first\n+new\n@@ -26 +26 @@\n"
+               b"-last\n+updated\n\\ No newline at end of file\n"
+               b"diff --git a/b b/b\nBinary files a/b and b/b differ\n")
+        self.assertEqual(format_diff(raw, 200, file=1, hunk=2).splitlines()[1:],
+                         ["@@ -15 +15 @@", "-first", "+new"])
+        self.assertEqual(format_diff(raw, 200, file=1, hunk=5, start=7).splitlines()[1:],
+                         ["+updated", r"\ No newline at end of file"])
+        for stale in (1, 5):
+            with self.assertRaisesRegex(ValueError, "patch rows 2-4"):
+                format_diff(raw, 128, file=1, hunk=2, start=stale)
+        for file, hunk, start in ((None, 2, None), (1, 0, None), (1, 4, None), (1, 15, None),
+                                  (1, 5, 4), (1, 5, 9), (2, 2, None)):
+            with self.subTest(file=file, hunk=hunk, start=start), self.assertRaises(ValueError):
+                format_diff(raw, 128, file=file, hunk=hunk, start=start)
+        with contextlib.redirect_stderr(io.StringIO()), patch("scripts.agent_bash._open_log") as opened:
+            for extra in ([], ["--diff-start", "2"], ["--diff-file", "1", "--match-start", "1"]):
+                with self.assertRaises(SystemExit):
+                    main(["--from-log", "unused", "--diff-hunk", "2", *extra])
+            opened.assert_not_called()
+
     def test_diff_replay_pages_files_and_patch_rows_including_metadata(self) -> None:
         import re
 

@@ -223,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--failure-start", type=int, metavar="N", help="start the unittest index at failure N")
     parser.add_argument("--match-file", type=int, metavar="N", help="replay numbered search file N from --from-log")
     parser.add_argument("--match-start", type=int, metavar="N", help="first file, or first hit inside --match-file")
+    parser.add_argument("--diff-file", type=int, metavar="N", help="replay Git file section N from --from-log")
+    parser.add_argument("--diff-start", type=int, metavar="N", help="first file, or patch row inside --diff-file")
     parser.add_argument("--since-log", type=Path, help="compare check diagnostics with this earlier log")
     parser.add_argument(
         "--log-dir", type=Path, help="directory for local stdout/stderr logs"
@@ -251,6 +253,10 @@ def main(argv: list[str] | None = None) -> int:
     if matches and (not args.from_log or args.view not in {"raw", "matches"} or args.failure is not None
                     or args.since_log or args.fields is not None or args.max_bytes < 128):
         parser.error("match selectors require --from-log, at least 128 bytes and no other projections")
+    diff = args.diff_file is not None or args.diff_start is not None
+    if diff and (not args.from_log or args.view not in {"raw", "diff"} or matches or args.failure is not None
+                 or args.failure_start is not None or args.since_log or args.fields is not None or args.max_bytes < 128):
+        parser.error("diff selectors require --from-log, at least 128 bytes and no other projections")
     if args.from_log:
         if command_parts or args.async_mode or args.cwd or args.log_dir:
             parser.error("--from-log cannot run a command or use execution options")
@@ -280,6 +286,9 @@ def main(argv: list[str] | None = None) -> int:
                 elif matches:
                     output = views.format_matches(os.pread(fd, views.MAX_SCAN + 1, 0), args.max_bytes,
                                                   file=args.match_file, start=args.match_start)
+                elif diff:
+                    output = views.format_diff(os.pread(fd, views.MAX_SCAN + 1, 0), args.max_bytes,
+                                               file=args.diff_file, start=args.diff_start)
                 else:
                     output, _ = _preview(fd, args.max_bytes, view, fields, previous)
             sys.stdout.write(output)

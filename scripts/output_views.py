@@ -541,6 +541,107 @@ def _diff(lines: list[str]) -> list[str]:
     return rows or lines
 
 
+HUNK = re.compile(r"^@@ (-[0-9]+(?:,([0-9]{1,10}))? \+[0-9]+(?:,([0-9]{1,10}))?) @@")
+DIFF_PAIRS = {"---": "+++ ", "old": "new mode ", "rename": "rename to ", "copy": "copy to "}
+
+
+def _diff_entry(block: list[str]) -> tuple[str, int]:
+    """Index one Git file section. Check both hunk lengths before reporting totals."""
+    name = block[0].removeprefix("diff --git ")
+    notes = []
+    ranges = []
+    pending = ""
+    paths = False
+    added = removed = old = new = 0
+    for row, line in enumerate(block[1:], 2):
+        if pending:
+            if not line.startswith(pending):
+                raise ValueError("incomplete Git diff metadata")
+            if pending == "new mode ":
+                notes.append(line)
+            pending = ""
+        elif line.startswith("@@ ") and (match := HUNK.match(line)):
+            if old or new:
+                raise ValueError("incomplete diff hunk")
+            old, new = int(match[2] or 1), int(match[3] or 1)
+            ranges.append(f"{row}:{match[1]}")
+        elif ranges:
+            if line.startswith("+"):
+                new -= 1
+                added += 1
+            elif line.startswith("-"):
+                old -= 1
+                removed += 1
+            elif line.startswith(" "):
+                old -= 1
+                new -= 1
+            elif line != r"\ No newline at end of file":
+                raise ValueError("unexpected line in diff hunk")
+        elif line.startswith(("--- ", "old mode ", "rename from ", "copy from ")):
+            kind = line.partition(" ")[0]
+            pending = DIFF_PAIRS[kind]
+            if kind == "---":
+                paths = True
+            else:
+                notes.append(line if kind == "old" else kind)
+        elif line.startswith(("new file mode ", "deleted file mode ")):
+            notes.append(line)
+        elif line.startswith("Binary files ") and line.endswith(" differ"):
+            notes.append("binary")
+        elif not line.startswith(("index ", "similarity index ", "dissimilarity index ")):
+            raise ValueError("unexpected Git diff metadata")
+    if pending or old or new or " " not in name or (not ranges and (paths or not notes)):
+        raise ValueError("incomplete Git file section")
+    # Collapse exactly repeated a/PATH b/PATH, even when PATH contains " b/".
+    # Retain Git's literal spelling for quoted, renamed and custom-prefixed paths.
+    mid = len(name) // 2
+    if name.startswith("a/") and name[mid:] == " b/" + name[2:mid] and not {"rename", "copy"}.intersection(notes):
+        name = name[2:mid]
+    if ranges:
+        notes.append(f"+{added} -{removed} | " + "; ".join(ranges))
+    return f"{name} {' '.join(notes)}", len(ranges)
+
+
+def format_diff(data: bytes, budget: int, *, file: int | None = None, start: int | None = None) -> str:
+    """Keep small samples; replace clipped multi-hunk Git patches with a replayable index."""
+    if len(data) > MAX_SCAN:
+        raise ValueError("diff selection exceeds 4 MiB scan limit")
+    lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
+    selecting = file is not None or start is not None
+    samples = b""
+    if not selecting:
+        samples = "\n".join(_diff(lines)).encode()
+        if budget < 128 or len(samples) <= budget:
+            return _clip(samples, budget)
+    first = 1 if start is None else start
+    offsets = [i for i, line in enumerate(lines) if line.startswith("diff --git ")]
+    offsets.append(len(lines))
+    count = len(offsets) - 1
+    rows = []
+    hunks = 0
+    try:
+        if not count or offsets[0]:
+            raise ValueError("expected Git file sections throughout the log")
+        for number in range(1, count + 1):
+            entry, n = _diff_entry(lines[offsets[number - 1]:offsets[number]])
+            rows.append(f"#{number} {entry}")
+            hunks += n
+    except ValueError:
+        if selecting:
+            raise
+        return _clip(samples, budget)
+    if file is not None:
+        if not 1 <= file <= count:
+            raise ValueError(f"diff file unavailable ({count} files)")
+        rows = lines[offsets[file - 1]:offsets[file]]
+        title = f"Diff #{file}/{count}, row {first}"
+    else:
+        if not selecting and count == 1 and hunks <= 1:
+            return _clip(samples, budget)
+        title = f"Files: {count}, hunks: {hunks} (row:-old +new); --diff-file N"
+    return _numbered_page(title, rows, first, budget, kind="diff")
+
+
 def _failed_problems(lines: list[str], end: int) -> str | None:
     """Select a failed JSON report's top-level problems, never its nested checks or stdout."""
     start = next((i for i in range(end - 1, -1, -1) if lines[i].startswith("{")), None)
@@ -807,6 +908,8 @@ def _ci(lines: list[str], budget: int, *, brief: bool) -> str:
 
 def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
                 previous: bytes | None = None) -> str:
+    if view == "diff":
+        return format_diff(data, budget)
     if view == "matches":
         return format_matches(data, budget)
     if view == "pr":
@@ -815,9 +918,7 @@ def format_view(data: bytes, view: str, budget: int, *, fields: list[str],
         rows = _json_rows(data, fields)
     else:
         lines = ANSI.sub("", data.decode(errors="replace")).splitlines()
-        if view == "diff":
-            rows = _diff(lines)
-        elif view in {"ci", "ci-brief"}:
+        if view in {"ci", "ci-brief"}:
             return _ci(lines, budget, brief=view == "ci-brief")
         elif view == "actions":
             rows = _actions(lines, budget)

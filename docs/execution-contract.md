@@ -264,6 +264,23 @@ omitting zeroes and filenames. A path can count in both change layers;
 renames count as deletion and addition. Checkouts can belong to different
 repositories. For writer scope and ancestry use [lane verification](#requested-parallel-edits).
 
+For a live handoff, add `--remote origin` (or another simple remote name):
+
+```sh
+python3 "$shared/scripts/checkout_summary.py" --remote origin . ../client ../docs
+```
+
+This queries `git ls-remote` only for branches tracking the named remote.
+`tracking=current` means the local **tracking ref** matches the advertised
+tip, even if HEAD is ahead or behind. `tracking=stale live=OID` means
+the IDs differ. A local `+0 -0` can therefore be stale. `tracking=unknown
+live=OID` means Git reported no local distance. `target=` identifies the
+remote branch when its name differs from the local upstream label.
+`remote=unlisted` means the exact branch was not advertised, and
+`remote=skipped` means no matching upstream branch was checked. A failed
+query stops the batch before any rows are printed. The check does not
+update refs; recheck before acting on a moving branch.
+
 Answer from the conversation when possible. For an explicitly requested
 OpenCode V2 run, attach a short, reviewed text record once. With the
 lean V2 profile, select its tool-free `handoff-reader`:

@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import check_merge
+from scripts import capture_digests, check_merge
 
 
 def run_git(repo, *args):
@@ -55,6 +55,90 @@ class MergeCheckTest(unittest.TestCase):
 
     def verify(self, **kwargs):
         return check_merge.check(self.repo, self.pr, self.merge, **kwargs)
+
+    def capture(self, *args, **env):
+        return subprocess.run(
+            [sys.executable, "-B", capture_digests.__file__, *args], cwd=self.repo,
+            env=dict(os.environ, **env), stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=15, check=False,
+        )
+
+    def test_capture_before_merge_then_verify_both_private_maps(self):
+        topic = self.repo.parent / "tested checkout"
+        self.git("worktree", "add", "--detach", str(topic), self.head)
+        self.git("switch", "-C", "main", self.base)
+        draft = self.repo / "private draft\nλ"
+        draft.write_bytes(b"preserve")
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text("ignored\n")
+        (self.repo / "ignored").touch()
+        proof = self.repo.parent / "new maps"
+        result = self.capture("--root", topic, "--preserve", self.repo, proof, "--", self.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "tested.json=1 kept.json=1\n")
+        tested, kept = proof / "tested.json", proof / "kept.json"
+        self.assertEqual(json.loads(tested.read_bytes()), json.loads(self.hashes.read_bytes()))
+        self.assertEqual(json.loads(kept.read_bytes()), {draft.name: hashlib.sha256(draft.read_bytes()).hexdigest()})
+        for item in (proof, tested, kept):
+            self.assertEqual(item.stat().st_mode & 0o077, 0)
+        self.git("switch", "-C", "main", self.merge)
+        self.assertIn("digests=1 preserved=1", self.verify(digests=tested, preserve=kept))
+
+    def test_capture_preserve_only_and_literal_unstaged_names(self):
+        dest = self.repo.parent / "proof"
+        empty = self.capture("--preserve", self.repo, dest)
+        self.assertEqual(empty.stdout, "kept.json=0\n")
+        self.assertEqual(json.loads((dest / "kept.json").read_bytes()), {})
+        self.assertFalse((dest / "tested.json").exists())
+        files = {"-draft": b"one", "[abc]": b"two", "a": b"three"}
+        for name, body in files.items():
+            (self.repo / name).write_bytes(body)
+        output = self.repo.parent / "other"
+        tested = self.capture(output, "--", "-draft", "[abc]")
+        self.assertEqual(tested.stdout, "tested.json=2\n")
+        self.assertEqual(set(json.loads((output / "tested.json").read_bytes())), {"-draft", "[abc]"})
+        self.assertFalse((output / "kept.json").exists())
+        self.assertNotEqual(self.capture("--preserve", self.repo, dest).returncode, 0)
+        self.assertEqual(json.loads((dest / "kept.json").read_bytes()), {})
+
+    def test_capture_rejects_unsafe_or_incomplete_batches_without_publishing(self):
+        output = self.repo.parent / "proof"
+        link = self.repo / "private-link"
+        link.symlink_to(self.path)
+        for args in (
+            (output, self.name, "missing-private"), (output, link.name), (output, self.name, self.name),
+            (output, "../before.json"), (output, ".git/HEAD"), (output, "*"),
+            ("--preserve", self.repo, output, self.name),
+        ):
+            result = self.capture(*args)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertNotRegex(result.stderr, "private|Traceback|λ")
+            self.assertFalse(output.exists())
+        link.unlink()
+        link.touch()
+        conflict = self.capture("--preserve", self.repo, output, link.name)
+        self.assertIn("would replace", conflict.stderr)
+        self.assertFalse(output.exists())
+        inside = self.repo / "new"
+        self.assertNotEqual(self.capture(inside, self.name).returncode, 0)
+        self.assertFalse(inside.exists())
+        self.assertNotEqual(self.capture(output, self.name, GIT_INDEX_FILE="private").returncode, 0)
+        self.assertFalse(output.exists())
+
+    def test_capture_failed_second_write_removes_only_new_evidence(self):
+        output = self.repo.parent / "proof"
+        write = json.dump
+
+        def fail_second(data, stream, **kwargs):
+            write(data, stream, **kwargs)
+            if not data:
+                raise OSError("disk full")
+
+        with patch.object(json, "dump", fail_second), self.assertRaises(OSError):
+            capture_digests.save(output, {"tested.json": {"one": "digest"}, "kept.json": {}})
+        self.assertFalse(output.exists())
+        self.assertTrue(self.pr.exists())
 
     def test_active_merge_and_exact_untracked_bytes_offline(self):
         other = self.repo / "untracked\nnote"

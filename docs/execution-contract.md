@@ -150,12 +150,28 @@ means no review decision was reported. A snapshot does not establish
 merge readiness. `...` marks omitted rows. Use `--from-log PATH --view pr`
 with a larger budget to expand it. `auto` leaves explicit JSON output raw.
 
-After a two-parent merge and local update, reuse the **raw** pre-merge
-JSON (the full log above, including `changedFiles` and `files`) and the
-full merge ID returned by the host:
+To record tested bytes before activation, run this in the tested Git root.
+Use a fresh output directory outside both checkouts. Include `--preserve`
+when the destination checkout has existing untracked files:
 
 ```sh
-python3 "$shared/scripts/check_merge.py" . before.json "$merge"
+python3 "$shared/scripts/capture_digests.py" --preserve ../main "$proof" -- cli.py tests/test_cli.py
+```
+
+`tested.json` covers just the named files, including new non-ignored
+files. `--root DIR` selects another tested root. `kept.json` covers
+**all** non-ignored untracked files Git lists in the `--preserve` root. Omit the
+paths to capture only that map. A path in both sets, a linked file or
+an existing output directory stops capture. Keep the checkouts idle.
+Only counts are printed. Both maps use literal repository-relative paths
+and lowercase SHA-256 hex digests of regular files.
+
+After a two-parent merge and local update, check the destination checkout.
+Reuse the **raw** pre-merge JSON (the full log above, including `changedFiles`
+and `files`) and the full merge ID returned by the host:
+
+```sh
+python3 "$shared/scripts/check_merge.py" ../main before.json "$merge" --digests "$proof/tested.json" --preserve "$proof/kept.json"
 ```
 
 This read-only check expects the active base branch and its local upstream
@@ -166,12 +182,9 @@ Use the complete snapshot taken while the PR was open. Check CI and review
 separately before merging. For the live remote, use `checkout_summary.py
 --remote origin .`.
 
-Optionally add `--digests tested.json` to verify bytes for one or more
-changed files. If the checkout already had non-ignored untracked files,
-add `--preserve kept.json` with **all** their original digests. Both files
-are JSON maps from literal repository-relative paths to lowercase SHA-256
-hex strings for regular files, captured before activation. The receipt
-reports counts without listing paths. Keep the checkout idle during verification.
+Omit `--digests` if no changed file digests were captured. Omit
+`--preserve` for a checkout without untracked files. The receipt reports
+counts without listing paths. Keep the checkout idle during verification.
 
 For a failed step, `auto` selects `actions` for literal `gh run view ... --log-failed`.
 `actions` reads timestamped GitHub Actions output from that command or a

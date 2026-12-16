@@ -3,6 +3,8 @@
 Example request: **“Work on issues #41 and #42 in parallel in tmux. Show
 me the panes, tell me when either needs input, and verify both fixes.”**
 
+For a long CLI wait, [overlap it directly](cli-panes.md). Splitting small
+edits can cost more time and tokens than doing them in the parent.
 Only delegate on request. Use one worker per independent task, **up to eight
 concurrently** across the parent's batches, including readers. Respect any
 lower limits. Use two panes per window so six workers get three windows
@@ -32,7 +34,7 @@ in one Bash invocation; shell variables do not persist across calls.
 ```bash
 set -euo pipefail
 shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
-group=oc-41-42
+group=ai-oc-41-42-$(python3 -c 'import secrets; print(secrets.token_hex(4))')
 tasks=(41 42)
 areas=(parser render)
 goals=('Handle empty input.' 'Escape labels.')
@@ -54,8 +56,9 @@ base=${base#base=}
 
 Create named sessions before sending any work. Print the IDs as soon as
 they exist so a failed split can be repaired without repeating a prompt.
-Use a fresh tmux group; if it already exists, inspect the recorded mapping
-instead of taking it over. Use short labels you choose yourself.
+Use a fresh `ai-oc-<task>-<run>` group and short `worker-<issue>-<area>`
+labels you choose yourself (letters, digits and hyphens). A prefix helps
+discovery; it does not establish ownership. Never take over an existing group.
 
 ```bash
 if tmux has-session -t "=$group" 2>/dev/null; then echo "Check existing $group"; exit 1; fi
@@ -69,7 +72,7 @@ for i in "${!tasks[@]}"; do
   if (( i == 0 )); then
     layout=(new-session -d -s "$group" -n "$window" -x 180 -y 44)
   elif (( i % 2 == 0 )); then
-    layout=(new-window -d -t "$group:" -n "$window")
+    layout=(new-window -d -t "=$group:" -n "$window")
   else
     layout=(split-window -d -h -t "${panes[i-1]}")
   fi
@@ -77,22 +80,22 @@ for i in "${!tasks[@]}"; do
     env -u OPENCODE_SESSION_ID opencode --session "${ids[i]}" "$dir")
   pane=${panes[i]}
   tmux set-option -p -t "$pane" @oc_session "${ids[i]}"
-  tmux set-option -p -t "$pane" @oc_task "$label"
+  tmux set-option -p -t "$pane" @oc_task "worker-${tasks[i]}-${areas[i]}"
   tmux set-option -w -t "$pane" pane-border-status top
   tmux set-option -w -t "$pane" pane-border-format ' #{@oc_task}  #{pane_id}  #{@oc_session} '
 done
-tmux list-panes -s -t "$group" -F '#{window_name} #{pane_id} #{@oc_task} #{@oc_session} #{pane_current_path}'
+tmux list-panes -s -t "=$group:" -F '#{session_name} #{window_name} #{pane_id} #{@oc_task} #{@oc_session} #{pane_current_path}'
 ```
 
-Immediately give the user the mapping and how to view it: from tmux,
-`tmux switch-client -t oc-41-42`; from another terminal,
-`tmux attach -t oc-41-42`. Use the tmux prefix then `w` to choose a window.
+Immediately give the user the mapping and actual group name: from tmux,
+`tmux switch-client -t "=$group"`; from another terminal,
+`tmux attach -t "=$group"`. Use the tmux prefix then `w` to choose a window.
 Let the user switch focus. Keep one row per worker in the parent response
 or an existing worktree Markdown plan:
 
 | Issue | oc task / session | Branch / directory | Owned paths | tmux group / pane | OpenCode ID | Progress / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| #41 | task_23 / session_17 | fix/parser / ../parser | src/parser, tests/parser | oc-41-42 / %7 | ses_… | Running parser tests |
+| #41 | task_23 / session_17 | fix/parser / ../parser | src/parser, tests/parser | ai-oc-41-42-b19f358a / %7 | ses_… | Running parser tests |
 
 Record the full base SHA and actual IDs. Use pane IDs (`%7`), not pane
 indexes. Never put secrets, raw logs or full transcripts in the record.
@@ -128,12 +131,13 @@ track_writer() {
   binding=$(oc add session "$issue ${ids[i]}" --task "$task" --actor opencode \
     --worktree "${dirs[i]}" --branch "$branch" --format json | jq -er '.id')
   oc event noted "$issue $binding ${ids[i]} $group/${panes[i]} base=$base" --target "$task"
+  tmux set-option -pt "${panes[i]}" @oc_task_id "$task"
   refs[i]="Task: $scope/$task."
   printf '%s %s %s %s\n' "$issue" "$task" "$binding" "${ids[i]}"
 }
 ```
 
-Save each pair of IDs in its row. Set `refs[i]` likewise for reused tasks.
+Save each pair of IDs in its row. Set `@oc_task_id` and `refs[i]` likewise for reused tasks.
 Readers sharing a checkout record their OpenCode ID and pane in a task
 event instead of claiming another binding.
 Use `oc link "$task" depends-on "$prerequisite"` for real dependencies.
@@ -149,7 +153,7 @@ pane, session and worktree first. Stop on a missing or mismatched target.
 send() {
   local pane=$1 sid=$2 dir=$3 delivery=$4 text=$5 body
   [[ "$sid" =~ ^ses_[[:alnum:]_-]+$ && "$sid" != "${OPENCODE_SESSION_ID:-}" ]] || return 1
-  [[ $(tmux display-message -p -t "$pane" '#{pane_id} #{@oc_session} #{pane_dead}') == "$pane $sid 0" ]] || return 1
+  [[ $(tmux display-message -p -t "$pane" '#{session_name} #{pane_id} #{@oc_session} #{pane_dead}') == "$group $pane $sid 0" ]] || return 1
   opencode api get "/api/session/$sid" | jq -e --arg sid "$sid" --arg dir "$dir" \
     '.data | .id == $sid and .location.directory == $dir and (.time.archived == null)' >/dev/null || return 1
   body=$(jq -cn --arg text "$text" --arg delivery "$delivery" '{text:$text,delivery:$delivery}') || return
@@ -165,7 +169,7 @@ done
 
 The calls enqueue work without waiting for earlier workers to finish. Use `queue`
 for a follow-up after the current turn, `steer` for a correction during it.
-For example, reuse just the `send` function with the recorded values:
+For example, restore `group` and reuse `send` with the recorded values:
 `send "$pane" "$sid" "$dir" steer "Keep the original exit code."`
 If delivery is uncertain, check the inbox and latest message before retrying.
 An inbox ID confirms submission only.
@@ -173,7 +177,9 @@ An inbox ID confirms submission only.
 ## Track, unblock and finish
 
 Continue independent parent work. Update the same rows at milestones, on
-request and when a worker needs help. If integration must wait, use
+request and when a worker needs help. In `my_opencode`, `scripts/lean_panes.sh "$group"`
+summarizes mapped activity in one service read. An inactive ID still needs
+verification. If integration must wait, use
 `opencode api post "/api/experimental/session/$sid/wait"` with the host's
 [timeout handling](execution-contract.md#timeout-and-async-behavior) instead
 of repeatedly scraping panes. For each recorded `sid`:

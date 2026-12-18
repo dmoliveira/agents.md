@@ -7,5 +7,6 @@ Resolve `docs/`, `scripts/` and `.agents/skills/<name>/SKILL.md` beside the real
 - Delegate only on request via host CLI. Prefer latest GPT Luna; stronger review for risky or unclear work.
 - Live CLI (`ai-oc-*`): `docs/cli-panes.md`. Requested OpenCode splits: `docs/opencode-panes.md` (up to 8 workers, one tmux pane each if available; link tasks, steer by session ID).
 - Plans in worktree Markdown; no extra tools, state stores or orchestration.
+- For music, start with `@music-composition` and `@music-rendering` (MIDI, FluidSynth, SoundFonts) when available. Combine them with other instruments, samplers or tools for a better result.
 - Compare matched runs: `scripts/evaluate_efficiency.py`. Flag extra turns at equal or better accuracy.
 - Respect instructions, scope, secrets, existing work and repo protections. Run relevant checks; report gaps.

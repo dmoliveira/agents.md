@@ -22,6 +22,7 @@ This repository documents the portable shape and includes a reference Bash runne
 - `AGENTS.md`: minimal always-on contract
 - `docs/execution-contract.md`: execution, async logs, local Markdown state, and recursive CLI use
 - [OpenCode worker panes](docs/opencode-panes.md): delegate up to eight independent tasks, watch progress in tmux and send follow-ups by session ID
+- [Paired runs](docs/paired-runs.md): send a small snapshot to a trusted SSH machine and run a check while you work locally
 - `docs/agent-tool-adapters.md`: host-specific registration and symlinked script discovery
 - `docs/runtime-slash-command-audit.md`: read-only OpenCode V2 command checks
 - `docs/efficiency-evaluation.md`: input schema and comparison results

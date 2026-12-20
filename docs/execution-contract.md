@@ -31,6 +31,10 @@ For foreground commands the runner waits for Bash to exit using Linux
 process descriptors or macOS/BSD `kqueue` when available. Restricted and
 older hosts fall back to polling within the same timeout.
 
+For a long independent check on a user-designated SSH machine, review the
+[paired run inputs](paired-runs.md) first. Use the same background shell
+and keep the result, logs and any tracking writes with the parent.
+
 ## Optional output views
 
 For noisy commands, select a view **before** the command. Commands still
